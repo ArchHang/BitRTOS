@@ -16,6 +16,12 @@ rtos_status_t ai_example_observe(rtos_perf_system_t *system, rtos_perf_memory_t 
     return rtos_perf_get_memory(memory);
 }
 
+rtos_status_t ai_example_observe_basic(rtos_perf_task_t *rows, uint32_t capacity,
+                                       uint32_t *written)
+{
+    return rtos_perf_get_all_tasks_basic(rows, capacity, written);
+}
+
 rtos_status_t ai_example_critical_exchange(volatile uint32_t *target, uint32_t value,
     uint32_t *previous)
 {

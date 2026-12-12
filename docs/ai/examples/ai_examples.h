@@ -23,6 +23,15 @@ rtos_status_t ai_example_prepare_worker(void);
  */
 rtos_status_t ai_example_notify_from_irq(uint32_t value);
 
+/**
+ * @brief Request shutdown and check one static task for up to ten one-tick waits.
+ * @param [in] task Live static worker that exits on notification bit 0. No other
+ *        task may reuse the storage. Run from a different, blockable task.
+ * @return RTOS_OK once the worker has switched out. Keep the storage on timeout
+ *         or any error returned by the identity, notification or exit API.
+ */
+rtos_status_t ai_example_request_exit(rtos_tcb_t *task);
+
 /** @brief Initialize the private queue once, before publishing it to callers.
  * @return Actual queue initialization result.
  */
@@ -87,6 +96,28 @@ rtos_status_t ai_example_prepare_pool(void);
  */
 rtos_status_t ai_example_pool_use(void);
 
+/**
+ * @brief Initialize a persistent frame pool and descriptor queue before publication.
+ * @return First initialization error or RTOS_OK. Do not publish on failure.
+ */
+rtos_status_t ai_example_frame_prepare(void);
+
+/**
+ * @brief Copy and submit one frame from a task or legal syscall IRQ without waiting.
+ * @param[in] data Stable input for the duration of the call.
+ * @param[in] size Payload length from 1 to 128 bytes.
+ * @return NULL/PARAM, NO_MEM on pool exhaustion, or queue status. A failed cleanup
+ *         takes precedence. On success only the consumer may access the queued block.
+ */
+rtos_status_t ai_example_frame_publish(const uint8_t *data, uint32_t size);
+
+/**
+ * @brief Consume one frame in a task, waiting for at most ten ticks.
+ * @param[out] checksum Sum of payload bytes. Valid only on success.
+ * @return NULL, receive failure or the actual block-return status.
+ */
+rtos_status_t ai_example_frame_consume(uint32_t *checksum);
+
 /** @brief Create a persistent timer after its subsystem has been initialized.
  * @return Actual timer creation result; this does not start the timer.
  */
@@ -95,6 +126,12 @@ rtos_status_t ai_example_prepare_timer(void);
  * @return Actual timer-start result.
  */
 rtos_status_t ai_example_start_timer(void);
+/** @brief Start at a specified absolute Tick. */
+rtos_status_t ai_example_timer_first_frame(rtos_tick_t deadline);
+/** @brief Start with delete_sent=false. Keep it across retries after closing all sources. */
+rtos_status_t ai_example_timer_retire(bool *delete_sent, uint32_t *ticket);
+/** @brief Poll a successfully issued ticket later from the owning task. */
+rtos_status_t ai_example_timer_poll(uint32_t ticket);
 /** @brief Submit stop; this is not a generic callback-completion barrier.
  * @return Actual timer-stop result.
  */
@@ -104,12 +141,34 @@ rtos_status_t ai_example_stop_timer(void);
  */
 rtos_status_t ai_example_request_timer_delete(void);
 
+/**
+ * @brief Sample a completed-work counter from a periodic supervisor.
+ * @param [in,out] watchdog Storage owned by the supervisor.
+ * @param [in] now Monotonic time in milliseconds.
+ * @param [in] completed Sequence of completed transactions.
+ * @param [in] initialize True only at startup or after explicit fault recovery.
+ * @return RTOS_OK while healthy, RTOS_ERR_TIMEOUT once overdue or an input error.
+ */
+rtos_status_t ai_example_watchdog_sample(rtos_watchdog_t *watchdog, uint32_t now,
+                                         uint32_t completed, bool initialize);
+
 /** @brief Query system then memory snapshots in task context.
  * @param system [out] Valid system snapshot storage.
  * @param memory [out] Valid memory snapshot storage.
  * @return First failure; the two outputs are not an atomic combined snapshot.
  */
 rtos_status_t ai_example_observe(rtos_perf_system_t *system, rtos_perf_memory_t *memory);
+
+/**
+ * @brief Read registered tasks in Thread context without scanning stack watermarks.
+ * @param[out] rows Output records. Check RTOS_PERF_VALID_CPU before using CPU values.
+ * @param[in] capacity Number of available records, greater than zero.
+ * @param[out] written Actual number of records, possibly truncated. May be NULL.
+ * @return Actual snapshot status, including RTOS_ERR_PARAM if monitoring is disabled.
+ */
+rtos_status_t ai_example_observe_basic(rtos_perf_task_t *rows, uint32_t capacity,
+                                       uint32_t *written);
+
 /** @brief Send CDC bytes on an initialized device from normal task context.
  * @param busid [in] Valid initialized bus.
  * @param data [in] Readable bytes, valid throughout this call.

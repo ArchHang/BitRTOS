@@ -36,3 +36,34 @@ rtos_status_t ai_example_notify_from_irq(uint32_t value)
     /* Caller must publish the worker only after create returned RTOS_OK. */
     return rtos_task_notify(&worker, value, RTOS_NOTIFY_VALUE);
 }
+
+rtos_status_t ai_example_request_exit(rtos_tcb_t *task)
+{
+    /* Independent protocol. The target dedicates notification bit 0 to shutdown.
+     * Its owner serializes recreation and keeps the static storage throughout. */
+    uint32_t task_id;
+    rtos_status_t status = rtos_task_get_id(task, &task_id);
+
+    if (status != RTOS_OK) {
+        return status;
+    }
+
+    status = rtos_task_notify(task, 1U, RTOS_NOTIFY_BIT);
+    if (status != RTOS_OK) {
+        return status;
+    }
+
+    /* Bound the number of retries. Each delay gives the target time to exit. */
+    for (uint32_t attempt = 0U; attempt < 10U; ++attempt) {
+        status = rtos_task_check_exit(task, task_id);
+        if (status != RTOS_ERR_BUSY) {
+            return status;
+        }
+
+        rtos_task_delay(1U);
+    }
+
+    status = rtos_task_check_exit(task, task_id);
+
+    return (status == RTOS_ERR_BUSY) ? RTOS_ERR_TIMEOUT : status;
+}

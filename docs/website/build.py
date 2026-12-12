@@ -1,4 +1,4 @@
-"""Render the RTOS developer handbook as a portable static site."""
+"""Render the BitRTOS developer handbook as a portable static site."""
 
 import argparse
 from dataclasses import dataclass
@@ -20,10 +20,10 @@ from markdown.treeprocessors import Treeprocessor
 
 SITE = Path(__file__).resolve().parent
 REPO = SITE.parents[1]
-GITHUB = "https://github.com/ArchHang/RTOS"
+GITHUB = "https://github.com/ArchHang/BitRTOS"
 GROUPS = ("入门", "开发指南", "API 参考")
 PUBLIC_SCHEMES = {"https", "http", "mailto"}
-SINGLE_FILE = "RTOS-developer-handbook.html"
+SINGLE_FILE = "BitRTOS-developer-handbook.html"
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ class Page:
 
 PAGES = (
     Page("index.html", "", "开发者首页", "入门",
-         "面向 MCU 的 RTOS 中文开发手册、集成指南与 API 参考。"),
+         "面向 MCU 的 BitRTOS 中文开发手册、集成指南与 API 参考。"),
     Page("guides/overview.html", "docs/developer/README.md", "手册概览", "入门",
          "阅读路径、工程层次和应用开发约定。"),
     Page("guides/integration.html", "docs/developer/integration.md", "快速开始", "入门",
@@ -389,7 +389,7 @@ def render_site(single_file=False):
 
     for page in PAGES:
         if page.kind == "home":
-            title, body, headings = "RTOS 开发手册", read(SITE / "home.html"), []
+            title, body, headings = "BitRTOS 开发手册", read(SITE / "home.html"), []
         else:
             title, body, headings = render_article(page)
         toc = make_toc(page, headings)
@@ -441,7 +441,7 @@ def render_site(single_file=False):
             '</style></noscript>'
         )
         output[SINGLE_FILE] = layout.substitute(
-            title="RTOS 开发手册",
+            title="BitRTOS 开发手册",
             description=escape(PAGES[0].description),
             root="",
             home_link=single_link("index.html", "index.html"),

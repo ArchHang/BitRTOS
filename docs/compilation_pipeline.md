@@ -169,7 +169,7 @@ Phase 4 是预处理器的**核心阶段**。在这一阶段，预处理器逐�
 
 ```bash
 # GCC 命令行指定额外搜索路径
-arm-none-eabi-gcc -I./RTOS/Core/Inc -I./RTOS/Port/GCC/ARM_CM4F_CM7F main.c
+arm-none-eabi-gcc -I./BitRTOS/Core/Inc -I./BitRTOS/Port/GCC/ARM_CM4F_CM7F main.c
 ```
 
 ### 1.3.2 头文件守卫与 `#pragma once`
@@ -539,7 +539,7 @@ XSTR(VAL)  // Step 1: 参数 s=VAL, s 前无 #/## → 展开 VAL → 42
 你将预处理结果保存为 `.i` 文件：
 
 ```bash
-arm-none-eabi-gcc -E -o main.i main.c -I./RTOS/Core/Inc
+arm-none-eabi-gcc -E -o main.i main.c -I./BitRTOS/Core/Inc
 ```
 
 这个 `.i` 文件有数百到数千行，每一行都是可直接交给编译器的纯 C 语言文本。**预处理和编译之间没有复杂的接口协议**——预处理器的输出就是一个合法的 C 语言翻译单元，编译器可以直接读取它。
@@ -1289,7 +1289,7 @@ ADD.W r0, r1         ; 强制选择 32-bit Thumb-2 编码
 ADD.N r0, r1         ; 强制选择 16-bit Thumb 编码
 ```
 
-本项目所有汇编文件均使用 `.syntax unified`（详见 [port.c](../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c) 中的内联汇编），确保指令行为在不同模式下一致。
+本项目所有汇编文件均使用 `.syntax unified`（详见 [port.c](../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c) 中的内联汇编），确保指令行为在不同模式下一致。
 
 ---
 
@@ -2106,10 +2106,10 @@ arm-none-eabi-objcopy -O binary firmware.elf firmware.bin
 
 ```bash
 # 1. 预处理 (输出 .i 文件):
-arm-none-eabi-gcc -E -o main.i main.c -I./RTOS/Core/Inc
+arm-none-eabi-gcc -E -o main.i main.c -I./BitRTOS/Core/Inc
 
 # 2. 编译 (输出 .s 汇编文件):
-arm-none-eabi-gcc -S -O2 -o main.s main.c -I./RTOS/Core/Inc
+arm-none-eabi-gcc -S -O2 -o main.s main.c -I./BitRTOS/Core/Inc
 
 # 3. 汇编 (输出 .o 目标文件):
 arm-none-eabi-as -o main.o main.s

@@ -343,7 +343,7 @@ def negative_controls(records, documents, catalog, primary_keys):
 def markdown_files():
     paths = set((ROOT / "docs").rglob("*.md")) | set((ROOT / "hil").rglob("*.md"))
     paths.update(ROOT / name for name in ("AGENTS.md", "README.md", "CONTRIBUTING.md",
-                                         "RTOS/README.md"))
+                                         "BitRTOS/README.md", "BitRTOS/Port/README.md"))
     return sorted(path for path in paths
                   if path.is_file() and not path.relative_to(ROOT).as_posix().startswith(GENERATED_HIL))
 
@@ -398,9 +398,12 @@ def protected(path):
         # source/build inventory consumes it.
         return False
     suffix = Path(path).suffix.lower()
-    if path.startswith(("RTOS/", "Core/", "Drivers/", "AI/")) and suffix in (".c", ".h", ".s", ".a", ".ld"):
+    if path == "BitRTOS/Port/export_port.py":
         return True
-    if path.startswith("hil/fw/") and suffix in (".c", ".h", ".s"):
+    if path.startswith(("BitRTOS/", "Core/", "Drivers/", "AI/")) and suffix in (
+            ".c", ".h", ".inc", ".s", ".a", ".ld"):
+        return True
+    if path.startswith(("hil/fw/", "hil/ports/")) and suffix in (".c", ".h", ".s", ".ld"):
         return True
     if path.startswith("hil/templates/"):
         return True
@@ -411,11 +414,22 @@ def protected(path):
 
 def source_identities():
     paths = set()
-    for directory in ("RTOS", "Core", "Drivers", "AI", "hil"):
+    for directory in ("BitRTOS", "Core", "Drivers", "AI", "hil"):
         paths.update(path.relative_to(ROOT).as_posix() for path in (ROOT / directory).rglob("*")
                      if path.is_file() and protected(path.relative_to(ROOT).as_posix()))
     paths.update(path.name for path in ROOT.iterdir() if path.is_file() and protected(path.name))
     return {name: sha(ROOT / name) for name in sorted(paths)}
+
+
+def _current_path(baseline_path: str) -> str:
+    """Compare the original Git blob at the corresponding BitRTOS path."""
+    if baseline_path == "f446_rtos.ioc":
+        return "BitRTOS.ioc"
+    if baseline_path.startswith("RTOS/"):
+        return "Bit" + baseline_path
+    if baseline_path.startswith("hil/templates/RTOS_"):
+        return baseline_path.replace("/RTOS_", "/BitRTOS_", 1)
+    return baseline_path
 
 
 def check_production(identities, require_unchanged_source):
@@ -425,7 +439,7 @@ def check_production(identities, require_unchanged_source):
         if not entry:
             continue
         metadata, name = entry.split(b"\t", 1)
-        relative = name.decode("utf-8")
+        relative = _current_path(name.decode("utf-8"))
         if protected(relative):
             references.append((relative, metadata.split()[2]))
     process = subprocess.Popen(["git", "cat-file", "--batch"], cwd=str(ROOT),
@@ -477,7 +491,7 @@ def make_index(records, catalog, primary_keys):
         item["source_forms"] = catalog[(row["header"], row["name"])]
         entries.append(item)
     return {"schema_version": 1, "baseline": BASELINE,
-            "primary_scope": "all callable declarations/header inlines/function-like macros and declared external variables in RTOS/Core/Inc/*.h; all conditional branches scanned",
+            "primary_scope": "all callable declarations/header inlines/function-like macros and declared external variables in BitRTOS/Core/Inc/*.h; all conditional branches scanned",
             "supplemental_scope": "documented CherryUSB bridge/callback symbols only; not the complete third-party API",
             "semantic_review": "manual source review is required; declaration matching does not prove contract semantics",
             "entries": entries}
@@ -503,7 +517,7 @@ def inspect(write_index, require_unchanged_source):
     before = {path.relative_to(ROOT).as_posix(): sha(path) for path in sorted(watched)}
     source_before = source_identities()
     records, documents = load_records()
-    headers = sorted((ROOT / "RTOS/Core/Inc").glob("*.h"))
+    headers = sorted((ROOT / "BitRTOS/Core/Inc").glob("*.h"))
     primary_headers = {path.relative_to(ROOT).as_posix() for path in headers}
     headers.extend(ROOT / row["header"] for row in records if row["header"] not in primary_headers)
     catalog = {}

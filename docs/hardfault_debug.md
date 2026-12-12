@@ -151,10 +151,11 @@ CFSR（0xE000ED28）低字节为存储器管理故障状态（MPU 违规 / XN �
 |-----|------|----------|----------|
 | 0 | IACCVIOL | 取指地址违反 MPU 规则或落入 XN（永不执行）区 | PC 是否跑进数据区/外设区 |
 | 1 | DACCVIOL | 数据读写违反 MPU 权限（如写只读区） | 看 MMFAR 指向；查越界写 |
-| 2~3 | - | 保留 | - |
-| 4 | **MSTKERR** | 异常**压栈**时总线/权限错误 | **任务栈溢出第一症状**：SP 已越界，压栈写失败 |
-| 5 | MUNSTKERR | 异常**出栈**时错误 | 栈在异常处理期间被破坏 |
-| 6 | MLSPERR | 惰性 FPU 状态保存失败 | 任务栈溢出（S 寄存器落栈时越界） |
+| 2 | - | 保留 | - |
+| 3 | MUNSTKERR | 异常**出栈**时错误 | 复查 SP 和栈区的读取权限 |
+| 4 | **MSTKERR** | 异常**压栈**时访问错误 | 检查 SP 越界和栈区写入权限 |
+| 5 | MLSPERR | 惰性 FPU 状态保存失败 | 检查浮点状态保存区边界和写权限 |
+| 6 | - | 保留 | - |
 | 7 | **MMARVALID** | MMFAR（bit 对应 0xE000ED34）内容有效 | =1 才可信任 MMFAR |
 
 ## 3.2 CFSR — BFSR (bit8~15)
@@ -263,6 +264,7 @@ CFSR（0xE000ED28）低字节为存储器管理故障状态（MPU 违规 / XN �
    时丢弃该字节。应用可用适合异常上下文的同名强符号覆盖。
 6. **可读 SRAM 范围**。F446 诊断使用设备头的 `SRAM_BASE` 和本工程链接脚本的
    `_estack` 确定范围。若 BSP 使用多个不连续 RAM 区，应按其布局改造范围检查。
+   发生 MSTKERR 或 STKERR 时即使 SP 在 SRAM 内，也会令 `frame_valid=0` 并跳过帧解析。
 7. **屏蔽现场**。`FAULT|MASK` 的 `basepri`、`primask`、`faultmask` 是报告开始
    时的寄存器快照，`crit_depth` 是当时 RTOS 临界区深度。四个字段也保存在 `g_fault`。
 
@@ -395,7 +397,7 @@ str.w  r2, [sp, #10]     ; SP 4对齐 +10 → 地址恒为 2 mod 4, 非对齐整
 <a id="第七章-完整实现代码"></a>
 # 第七章 F446 诊断实现
 
-现行实现保存在 [主程序](../Core/Src/main.c)、[异常处理程序](../Core/Src/stm32f4xx_it.c)和[启动向量表](../Core/Startup/startup_stm32f446retx.s)。2026-08 旧版完整代码可从 Git 历史查阅。[旧文档版本](https://github.com/ArchHang/RTOS/blob/0075abb9d5de36b06de36724a3e17fff6414f19a/docs/hardfault_debug.md#第七章-完整实现代码)
+现行实现保存在 [主程序](../Core/Src/main.c)、[异常处理程序](../Core/Src/stm32f4xx_it.c)和[启动向量表](../Core/Startup/startup_stm32f446retx.s)。2026-08 旧版完整代码可从 Git 历史查阅。[旧文档版本](https://github.com/ArchHang/BitRTOS/blob/0075abb9d5de36b06de36724a3e17fff6414f19a/docs/hardfault_debug.md#第七章-完整实现代码)
 
 ## 7.1 使能代码 (main.c)
 
@@ -455,7 +457,7 @@ SHCSR = 0x00070002
 
 --- Action ---
 System halted. Fault context also mirrored in g_fault (debugger access).
-Locate source: arm-none-eabi-addr2line -e f446_rtos.elf -f -C <PC>
+Locate source: arm-none-eabi-addr2line -e BitRTOS.elf -f -C <PC>
 ======================================================
 ```
 
@@ -469,10 +471,10 @@ Locate source: arm-none-eabi-addr2line -e f446_rtos.elf -f -C <PC>
 符号化命令：
 
 ```powershell
-E:\ST\STM32CubeIDE_1.13.2\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.11.3.rel1.win32_1.1.1.202309131626\tools\bin\arm-none-eabi-addr2line.exe -e Debug\f446_rtos.elf -f -C 0x0800249C
+E:\ST\STM32CubeIDE_1.13.2\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.11.3.rel1.win32_1.1.1.202309131626\tools\bin\arm-none-eabi-addr2line.exe -e Debug\BitRTOS.elf -f -C 0x0800249C
 ```
 
-加 `-i` 可展开内联。也可直接在 `Debug/f446_rtos.list` 里搜地址。
+加 `-i` 可展开内联。也可直接在 `Debug/BitRTOS.list` 里搜地址。
 
 > 若故障发生在**被调函数内部**（如库函数里的野指针），则 PC=库内出错指令、LR=调用点——此时两个地址都有价值，配合使用可还原"调用点→出错指令"两级现场。
 >
@@ -484,7 +486,9 @@ E:\ST\STM32CubeIDE_1.13.2\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.external
 
 # 第九章 验证方法: 故意触发各类故障
 
-**工程已内置 9 项 UART 命令测试**（main.c 的 ft_* 任务，串口发数字 '1'~'9' 触发，每项触发后停机需复位）：
+**工程内置 9 项 UART 命令测试，日常固件默认禁用。** 仅在专用验证构建中启用
+`FIRMWARE_FAULT_TASKS=1`，重新编译 [main.c](../Core/Src/main.c) 后，通过 USART2
+发送数字 '1'～'9'。每项触发后系统都会停机，复位后再执行下一项。
 
 | 命令 | 触发内容 | 预期关键点 |
 |------|---------|-----------|
@@ -556,4 +560,4 @@ main() 早期:
 
 ---
 
-*基准工程：f446_rtos | 参考架构：ARMv7-M Reference Manual (DDI0403) §B3/B4、ARM/Feabhas Generic HardFault Handler、ST 社区 "How to debug a HardFault on STM32"*
+*基准工程：BitRTOS | 参考架构：ARMv7-M Reference Manual (DDI0403) §B3/B4、ARM/Feabhas Generic HardFault Handler、ST 社区 "How to debug a HardFault on STM32"*

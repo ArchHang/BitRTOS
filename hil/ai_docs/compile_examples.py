@@ -15,12 +15,12 @@ HERE = Path(__file__).resolve().parent
 EXAMPLES = ROOT / "docs/ai/examples"
 EXAMPLE_FILES = {"handbook.c", "ipc.c", "memory.c", "observation.c", "task_notify.c",
                  "timer.c", "usb.c"}
-CORE_HEADERS = ROOT / "RTOS/Core/Inc"
+CORE_HEADERS = ROOT / "BitRTOS/Core/Inc"
 SOURCE_DIRS = ("Core/Src", "IPC", "Memory", "Services", "USB", "Port/GCC/ARM_CM4F_CM7F")
-INCLUDES = ("RTOS/Core/Inc", "RTOS/Core/Private",
-            "RTOS/lib/third/CherryUSB/core", "RTOS/lib/third/CherryUSB/common",
-            "RTOS/lib/third/CherryUSB/class/cdc", "RTOS/lib/third/CherryUSB/class/hid",
-            "RTOS/lib/third/CherryUSB/class/msc", "RTOS/lib/third/CherryUSB/port/dwc2")
+INCLUDES = ("BitRTOS/Core/Inc", "BitRTOS/Core/Private",
+            "BitRTOS/lib/third/CherryUSB/core", "BitRTOS/lib/third/CherryUSB/common",
+            "BitRTOS/lib/third/CherryUSB/class/cdc", "BitRTOS/lib/third/CherryUSB/class/hid",
+            "BitRTOS/lib/third/CherryUSB/class/msc", "BitRTOS/lib/third/CherryUSB/port/dwc2")
 F446_INCLUDES = ("Core/Inc", "Drivers/STM32F4xx_HAL_Driver/Inc",
                  "Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
                  "Drivers/CMSIS/Device/ST/STM32F4xx/Include", "Drivers/CMSIS/Include")
@@ -67,7 +67,7 @@ def parse_defines(text):
 
 def inputs(target):
     paths = set()
-    for name in ("RTOS", "Core", "Drivers", "AI"):
+    for name in ("BitRTOS", "Core", "Drivers", "AI"):
         paths.update(path for path in (ROOT / name).rglob("*")
                      if path.is_file() and path.suffix.lower() in (".c", ".h", ".s", ".a", ".ld"))
     paths.update(path for path in EXAMPLES.iterdir() if path.suffix in (".c", ".h"))
@@ -193,7 +193,7 @@ def main():
     expected = inputs(target)
     save(output / "inputs.json", expected)
     examples = sorted(EXAMPLES.glob("*.c"))
-    kernel = sorted(path for directory in SOURCE_DIRS for path in (ROOT / "RTOS" / directory).glob("*.c"))
+    kernel = sorted(path for directory in SOURCE_DIRS for path in (ROOT / "BitRTOS" / directory).glob("*.c"))
     result = {"status": "RUNNING", "started_utc": datetime.now(timezone.utc).isoformat(),
               "baseline": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(ROOT)).decode().strip(),
               "compiler": str(compiler), "target": target["name"],
@@ -208,7 +208,7 @@ def main():
         result["nm_sha256"] = digest(nm)
         result["example_functions"] = verify_example_names()
         result["compiler_version"] = run([compiler, "--version"], output, "compiler_version")
-        if {path.name for path in examples} != EXAMPLE_FILES or len(kernel) != 16:
+        if {path.name for path in examples} != EXAMPLE_FILES or len(kernel) != 17:
             raise ValueError("Unexpected example/kernel inventory")
         for profile in profiles():
             tag = profile["tag"]
@@ -256,7 +256,7 @@ def main():
             if any(name.startswith(("rtos_", "ai_example_")) for name in undefined):
                 raise ValueError("Unresolved own API/example symbols: " + ", ".join(undefined))
             result["partial_links"] += 1
-            profile.update(status="PASS", example_objects=len(examples), kernel_support_objects=16,
+            profile.update(status="PASS", example_objects=len(examples), kernel_support_objects=len(kernel),
                            partial_object_sha256=digest(partial), external_undefined_symbols=undefined)
             result["profiles"].append(profile)
             if tag == "base_m1_a1_O2":
@@ -273,19 +273,20 @@ def main():
                     directory, "negative_timer_arity", r"too few arguments.*rtos_timer_create")
                 result["expected_rejections"] += 1
             if tag == "usb_off":
-                negative = objects / "usb_off_missing_types.c"
-                negative.write_text('#include "rtos_usb.h"\nvoid invalid(void) { '
-                                    '(void)rtos_usb_init(); }\n', encoding="utf-8")
+                negative = objects / "usb_off_osal_handle.c"
+                negative.write_text('#include "rtos_usb.h"\nrtos_usb_sem_t invalid;\n',
+                                    encoding="utf-8")
                 run([compiler, *common, "-c", negative, "-o", negative.with_suffix(".o")],
-                    directory, "known_usb_off_header_dependency", r"rtos_status_t.*undeclared")
+                    directory, "usb_off_no_osal_handle", r"unknown type name.*rtos_usb_sem_t")
                 result["expected_rejections"] += 1
-                positive = objects / "usb_off_with_types.c"
-                positive.write_text('#include <stdbool.h>\n#include "rtos_types.h"\n'
-                                    '#include "rtos_usb.h"\nvoid valid(void) { '
-                                    '(void)rtos_usb_init(); (void)rtos_usb_cdc_is_connected(0U); }\n',
+                positive = objects / "usb_off_header.c"
+                positive.write_text('#include "rtos_usb.h"\nvoid valid(void) { '
+                                    'uint32_t reads; (void)rtos_usb_init(); '
+                                    '(void)rtos_usb_cdc_is_connected(0U); '
+                                    'rtos_usb_msc_get_stats(0U, &reads, NULL); }\n',
                                     encoding="utf-8")
                 run([compiler, *common, "-c", positive, "-o", positive.with_suffix(".o")],
-                    directory, "usb_off_with_required_types")
+                    directory, "usb_off_standalone_header")
                 result["header_probes"] += 1
             identity(expected, target)
             print("COMPILE PASS " + tag, flush=True)

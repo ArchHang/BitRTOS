@@ -1,4 +1,4 @@
-# 自研 RTOS 架构与实现设计手册
+# BitRTOS 架构与实现设计手册
 
 本文面向阅读、移植和维护内核的工程师，解释当前 RTOS 的内部架构、数据结构、状态转换和算法取舍。
 从工程接入、第一个任务、IPC 选型到排障的操作步骤见 [开发手册](developer/README.md)。
@@ -7,6 +7,7 @@
 
 前五章建立调度、等待、异常和任务生命周期模型。第六至十三章解释对象与服务。
 第十四至十六章说明算法成本、资源边界和应用侧可观察到的设计约束，并用例程把这些约束串起来。
+第十七章解释如何用业务完成序号发现系统仍在运行、关键工作却已停滞的故障。
 
 | 阅读目标 | 建议顺序 | 读完应能回答 |
 |---|---|---|
@@ -28,9 +29,9 @@
 |---|---|
 | 本手册 | 解释职责、共享状态、不变式、调用分支及设计取舍 |
 | [开发手册](developer/README.md) | 按任务说明集成、选型、故障定位及可观察的行为 |
-| [完整API契约](ai/README.md)及[机器索引](ai/api_index.json) | 16公共头逐符号签名/单位/上下文/返回/寿命，内部入口单列 |
+| [完整API契约](ai/README.md)及[机器索引](ai/api_index.json) | 17 个公共头的逐符号签名、单位、上下文、返回与寿命，内部入口单列 |
 | [独立C示例](ai/examples/README.md) | API 组合的完整源文件及其声明、对象和参数 |
-| [源码导览](../RTOS/README.md) | 当前16个自研C单元的职责与构建清单 |
+| [源码导览](../BitRTOS/README.md) | 当前 17 个自研 C 单元的职责与构建清单 |
 
 带example标记的C块与实际示例源逐字核对；摘录仍依赖完整文件中的对象/类型/宏，不能把单个函数
 当作独立.c。明确标为机制摘要的伪代码和字段表用于解释，不是可替换头文件的ABI。
@@ -57,6 +58,7 @@ PNG图保留对应Mermaid源码；另有原生Mermaid直接展示，箭头含义
 - [第十四章 复杂度与开销总表](#第十四章-复杂度与开销总表)
 - [第十五章 使用约束与资源边界](#第十五章-使用约束与资源边界)
 - [第十六章 工程集成与应用设计](#第十六章-工程集成与应用设计)
+- [第十七章 业务进度看门狗](#第十七章-业务进度看门狗)
 
 <details><summary>展开各章小节索引</summary>
 
@@ -83,6 +85,8 @@ PNG图保留对应Mermaid源码；另有原生Mermaid直接展示，箭头含义
 - [4.5 临界区: 进出与屏障](#45-临界区-进出与屏障)
 - [4.6 ISR 保护域与从中断到任务的完整路径](#46-isr-保护域与从中断到任务的完整路径)
 - [4.7 Cortex-M7 上的链接布局与缓存边界](#47-cortex-m7-上的链接布局与缓存边界)
+- [4.8 空闲 Tick 合并](#48-空闲-tick-合并)
+- [4.9 栈底 MPU 写保护](#49-栈底-mpu-写保护)
 - [5.0 应用API速查与调用顺序](#50-应用api速查与调用顺序)
 - [5.1 rtos_task_create() (动态)的完整流程](#51-rtos_task_create-动态的完整流程)
 - [5.2 rtos_task_delete(): 两条路径, 一个陷阱](#52-rtos_task_delete-两条路径-一个陷阱)
@@ -114,11 +118,11 @@ PNG图保留对应Mermaid源码；另有原生Mermaid直接展示，箭头含义
 - [9.3 返回快照与条件判断](#93-返回快照与条件判断)
 - [10.1 架构: 服务任务串行处理控制与回调](#101-架构-服务任务串行处理控制与回调)
 - [10.2 服务任务循环与回调重入](#102-服务任务循环与回调重入)
-- [10.3 timer_handle_cmd 的四种命令](#103-timer_handle_cmd-的四种命令)
+- [10.3 定时器命令](#103-定时器命令)
 - [10.4 删除、代次与对象寿命](#104-删除代次与对象寿命)
 - [10.5 设计分析](#105-设计分析)
 - [11.1 动态堆](#111-动态堆)
-- [11.2 固定块内存池: 分配 O(1)，释放 O(n)](#112-固定块内存池-分配-o1释放-on)
+- [11.2 固定块内存池与可选占用位图](#112-固定块内存池与可选占用位图)
 - [12.1 配置与有效指标](#121-配置与有效指标)
 - [12.2 时基、单位与回绕约束](#122-时基单位与回绕约束)
 - [12.3 切换记账与测量误差](#123-切换记账与测量误差)
@@ -144,6 +148,9 @@ PNG图保留对应Mermaid源码；另有原生Mermaid直接展示，箭头含义
 - [16.8 API 检索与示例使用](#168-api-检索与示例使用)
 - [16.9 从启动到结果的完整使用样例](#169-从启动到结果的完整使用样例)
 - [16.10 应用资源与关闭顺序](#1610-应用资源与关闭顺序)
+- [17.1 进度证据与对象状态](#171-进度证据与对象状态)
+- [17.2 时基回绕与超时锁存](#172-时基回绕与超时锁存)
+- [17.3 监控线程与恢复边界](#173-监控线程与恢复边界)
 
 </details>
 
@@ -163,7 +170,7 @@ flowchart TB
     api["公共 API：Core/Inc<br/>task | sem | mutex | queue | event | timer | mem | perf | usb"]
     features["IPC：资源、所有权、消息和条件<br/>Memory：堆与固定块池<br/>Services：定时器与性能观察<br/>USB：OSAL、复合设备与存储后端"]
     core["Core/Src<br/>kernel：建立系统　task：TCB 生命周期与通知<br/>wait：共用等待协议　sched：就绪、延时和切换提交"]
-    port["Port/GCC/ARM_CM4F_CM7F<br/>PendSV · SVC · 临界区 · 栈初始化"]
+    port["Port/GCC<br/>PendSV · SVC · 临界区 · 栈初始化"]
     hw["用户 SDK (HAL / CMSIS) + Cortex-M 硬件"]
     app --> api
     api --> features
@@ -183,12 +190,12 @@ flowchart TB
 | `IPC/` | 令牌、所有权、消息和事件条件及各对象等待链首 | 共享等待机制，分别维护资源授予状态机 |
 | `Memory/` | 通用堆及固定块池。通用堆按地址扫描并使用前缀检查点 | 动态任务从通用堆分配 TCB 和栈，固定块池维护自己的容量 |
 | `Services/USB` | 软件定时器、性能观察、USB适配 | 使用任务与IPC服务，各有独立容量和寿命约束 |
-| `Port/GCC/ARM_CM4F_CM7F` | CPU现场、栈帧、异常、屏蔽与tick | 硬件指令收口；PendSV反向调用C调度提交 |
+| `Port/GCC` 选定入口 | CPU现场、栈帧、异常、屏蔽与tick | 硬件指令收口；PendSV反向调用C调度提交 |
 | 用户工程/BSP | 时钟、链接、启动向量、外设、中断、业务缓冲 | 满足端口输入和上下文规则，管理物理输入及资源停机 |
 
 图中双向箭头表示受约束协作，不是严格无环的函数依赖图。任务删除必须查找多个索引；IPC会读写TCB并请求调度；PendSV又调用内核提交。把这些依赖隐藏在“每一层只能往下调用”的模型里，反而不利于定位竞态。
 
-应用通常包含[rtos.h](../RTOS/Core/Inc/rtos.h)。公共目录也含内部/端口导出；“声明可见”不等于应用可以直接改就绪表、调用block或提交切换。逐项分类见[内核契约](ai/contracts_kernel.md)。
+应用通常包含[rtos.h](../BitRTOS/Core/Inc/rtos.h)。公共目录也含内部/端口导出；“声明可见”不等于应用可以直接改就绪表、调用block或提交切换。逐项分类见[内核契约](ai/contracts_kernel.md)。
 
 ### 1.1.1 一次可控的启动
 
@@ -201,7 +208,7 @@ flowchart TB
 | 业务对象初始化 | 建立queue/sem/mutex/event及实际缓冲 | 不由rtos_init预先创建应用对象；逐项检查init |
 | 任务构造 | 建立TCB/栈、保存句柄、发布持久参数 | 运行中创建高优先级任务可在create返回前抢占，需启动握手 |
 | 放行输入 | 对象和任务有效后再使能生产IRQ或输入 | ISR可能立即发生；必须处理满队、溢出和拒收 |
-| 启动调度 | 调用rtos_start，经SVC进入首任务 | 正常不返回；错误返回不能作为“已启动”继续业务 |
+| 启动调度 | 调用rtos_start，由端口进入首任务 | 正常不返回；错误返回不能作为“已启动”继续业务 |
 
 rtos_init的实际顺序是perf→heap→sched/静态idle→按USE_TIMERS初始化timer。perf必须早于idle创建，避免之后清观察表时把idle登记清掉；heap必须在后续动态任务请求之前建立。idle静态分配，不依赖堆才能承担延期回收。
 
@@ -261,7 +268,7 @@ stateDiagram-v2
     [*] --> INITIALIZING : create 校验与地址登记
     INITIALIZING --> READY : 完成栈和监视构造<br/>临界区发布就绪资格
     state "已发布任务：可运行或等待" as ACTIVE {
-        READY --> RUNNING : 交接协议<br/>PendSV 或首任务 SVC
+        READY --> RUNNING : 交接协议<br/>PendSV 或首任务启动
         RUNNING --> READY : 抢占或同级轮转
         RUNNING --> BLOCKED : 永久等待
         RUNNING --> DELAYED : 有限等待<br/>设置 wake_tick
@@ -301,7 +308,7 @@ sem 位图用于观察各优先级是否还有等待者。信号量授予直接�
 
 ## 2.1 内核全局状态 rtos_kernel_t (rtos_sched.c 定义唯一实例)
 
-[rtos_sched.h](../RTOS/Core/Inc/rtos_sched.h)声明布局，[rtos_sched.c](../RTOS/Core/Src/rtos_sched.c)定义唯一rtos_kernel。应用不创建第二份，也不直接写字段“修复”任务。
+[rtos_sched.h](../BitRTOS/Core/Inc/rtos_sched.h)声明布局，[rtos_sched.c](../BitRTOS/Core/Src/rtos_sched.c)定义唯一rtos_kernel。应用不创建第二份，也不直接写字段“修复”任务。
 
 | 字段组 | 用途与实际解释 |
 |---|---|
@@ -313,7 +320,7 @@ sem 位图用于观察各优先级是否还有等待者。信号量授予直接�
 | idle_tcb | 最低优先级静态 Idle，仅在无应用任务就绪时运行；禁止删除、挂起或改成其他优先级 |
 | kernel.switch_count | 请求/选择路径计数，不是实际完成切换次数 |
 | TCB.switch_count | 提交选中该任务时递增，与请求计数不是一套口径 |
-| critical_nesting | 兼容成员；实际深度在独立rtos_port_crit_nest |
+| 临界区深度 | 由端口的 rtos_port_crit_nest 单独维护，内核结构不保存副本 |
 | perf字段 | 条件编译的窗口及采样状态，部分查询会推进窗口 |
 
 32 位 Cortex-M 构建中，`rtos_kernel` 单例按 32 字节对齐，状态、节拍、就绪位图、延时链首、
@@ -326,7 +333,7 @@ volatile不提供跨字段快照。在运行中依次读取bitmap、head、state
 
 ## 2.2 TCB: 字段分组与三个易错点
 
-完整类型以[rtos_task.h](../RTOS/Core/Inc/rtos_task.h)为准。应用不复制“精简TCB”或按旧sizeof手动分配；配置不同会改变条件字段，所有参与链接的单元必须使用一致头文件。
+完整类型以[rtos_task.h](../BitRTOS/Core/Inc/rtos_task.h)为准。应用不复制“精简TCB”或按旧sizeof手动分配；配置不同会改变条件字段，所有参与链接的单元必须使用一致头文件。
 
 | 字段 | 设计职责 | 使用边界 |
 |---|---|---|
@@ -334,6 +341,7 @@ volatile不提供跨字段快照。在运行中依次读取bitmap、head、state
 | stack_base/stack_size | 栈最低地址和32位字容量 | 字节数需乘sizeof(rtos_stack_t)，预算含调用链及现场 |
 | priority/base_priority | 有效值/用户基础值 | mutex可临时提高有效优先级 |
 | state/is_static | 生命周期与存储回收责任 | static不是“不可删除”，而是内核不free调用方存储 |
+| is_creating_task | 创建者从准备分配或预留到发布或回滚之间的保护标记 | 允许抢占，拒绝删除创建者及重入创建 |
 | next_ready/prev_ready | 就绪环或有限延时链 | 两种用途互斥，切换归属前先清旧链接 |
 | next_all | 所属存活地址哈希桶的链指针 | 不依赖 perf 观察表容量，含构造保留态 |
 | wait_node/blocked_on/wait_result | 一次等待的归属与结果 | 资源先完成、结果先写，再发布READY |
@@ -344,7 +352,7 @@ volatile不提供跨字段快照。在运行中依次读取bitmap、head、state
 
 **易错点一：链接复用有严格前提。** 就绪环tail.next指回head，延时链tail.next=NULL且head.prev可能缓存tail；动态自删又复用next_ready挂延期free链。任务必须先退出原归属，才能开始新用途。应用不得把这些字段借作业务链表。
 
-**易错点二：栈容量、对齐和余量独立。** API 最少接收 96 字，应用仍需预算库函数、
+**易错点二：栈容量、对齐和余量独立。** API 默认最少接收 96 字，开启 MPU 栈保护时为 112 字。应用仍需预算库函数、
 浮点现场及局部数组。静态创建检查基址自然对齐，端口向下对齐初始栈顶。
 按 8 字节对齐声明栈并检查传入字数与数组实际长度。
 
@@ -603,7 +611,7 @@ flowchart LR
 
 ### 3.4.1 回绕比较的数学前提
 
-调度器、定时器和队列共享 [Tick 回绕规则](../RTOS/Core/Private/rtos_tick_internal.h)。距离按无符号模 2³² 计算，有限距离最大为 2³¹−1。到期判断看从目标到当前时刻的反向距离，区间内包含相等。需要按同一时刻对多个目标排序时，将模差最高位翻转，过期目标排在当期和未来目标之前。当前 tick 为 0xFFFFFFFE，等待 3 tick 时，wake 为 1。
+调度器、定时器和队列共享 [Tick 回绕规则](../BitRTOS/Core/Private/rtos_tick_internal.h)。距离按无符号模 2³² 计算，有限距离最大为 2³¹−1。到期判断看从目标到当前时刻的反向距离，区间内包含相等。需要按同一时刻对多个目标排序时，将模差最高位翻转，过期目标排在当期和未来目标之前。当前 tick 为 0xFFFFFFFE，等待 3 tick 时，wake 为 1。
 
 | now | 目标剩余 tick | 解释 |
 |---:|---:|---|
@@ -725,9 +733,9 @@ A获得最高就绪资格后，PendSV恢复寄存器与PSP，从take原暂停点
 ### 附: 互斥锁超时与继承重算
 
 mutex等待还捐赠优先级到owner及更深锁链。等待者必须先离开对象链，再通知重算，
-否则已超时者仍参与捐赠。超时、任务挂起和任务删除都在摘链所用的外层临界区内
-查找注册锁和重算继承；辅助函数不再重复进入临界区。非互斥等待仍按对象地址查找，
-不会触发继承重算，注册表查找本身仍是 O(M)。完整算法见第七章。
+否则已超时者仍参与捐赠。超时、任务挂起和任务删除通过 `is_mutex_wait` 识别
+等待类型，直接从节点定位互斥锁。继承更新与摘链共用外层临界区。非互斥等待跳过
+继承处理。同一 Tick 内部分连续超时可合并重算，条件见第 7.5 节。
 
 ## 3.8 时间片轮转的边界情形
 
@@ -761,9 +769,37 @@ Thread中suspend/resume成对维护depth。首次挂起置SUSPENDED并取消next
 ---
 # 第四章 移植层: PendSV, SVC 与临界区的指令级流程
 
-本章解释算法如何变成处理器执行。当前端口面向 GCC/ARMv7E-M 的 Cortex-M4F/M7F，
-要求 BSP 配置目标的时钟、内存、缓存和 FPU。编译期检查拒绝非 ARMv7E-M 目标，
-Cortex-M3/M0 需要对应的现场保存和异常返回实现。
+本章以 F446 使用的 GCC Cortex-M4F/M7F 端口解释异常和栈帧，其他内核差异如下。
+端口按指令集和浮点现场选型。BSP 负责时钟、向量、存储、可选缓存与浮点许可。
+
+### 端口选择与不变量
+
+[端口目录](../BitRTOS/Port/README.md) 为每个目标提供独立的 `port.c` 入口。编译器预定义的
+架构宏决定公共头内的临界区实现，入口再校验 ISA 与浮点指令选项。
+[公共实现](../BitRTOS/Port/GCC/common/cortex_m.inc) 包含启动屏蔽、异常优先级读取、
+任务初始栈、SysTick 和阻塞许可。编译时包含一套上下文汇编，切换时无需查表或判断芯片。
+
+| 路径 | 首任务启动 | PendSV 与中断屏蔽 |
+|---|---|---|
+| [基线](../BitRTOS/Port/GCC/common/baseline_context.inc) M0、M0+、M23 | PRIMASK 下从 MSP 读取首个任务帧，装入 PSP 与 CONTROL.SPSEL，经 ISB 同步后开中断并跳到任务入口 | 用低寄存器分批转存 R8–R11。旧 R4 入栈后暂存 PRIMASK，C 提交函数遵循 AAPCS 保存 R4。优先级取对齐的 32 位字，再抽取对应字节。 |
+| [主线](../BitRTOS/Port/GCC/common/mainline_context.inc) M3、M4、M7、M33 | 启动锁使用 BASEPRI，允许 SVC 先于 SysTick 和 PendSV 执行。浮点版清理启动代码的 FPCA，再以基本帧进入 SVC | 支持 BASEPRI 或 PRIMASK 临界区。整数版不访问 FPCCR，不执行 VFP 指令。浮点版用 EXC_RETURN.bit4 决定高浮点寄存器的保存与恢复。 |
+
+基线核没有 BASEPRI。在 PRIMASK 仍置位时触发同步 SVC 不满足启动条件。
+基线入口直接安装任务栈、R0 参数、LR 退出钩子和待跳转的 PC。即便开中断后、跳转前发生抢占，
+硬件也能在有效的 PSP 上保存包含跳转位置与参数的现场。首个任务不经过 SVC，
+其余新任务和被抢占任务都通过 PendSV 异常返回。无条件复用主线入口会在该窗口破坏启动顺序。
+
+`rtos_sched_start` 保留就绪选择和 RUNNING 状态发布，处理器端口在发布前完成校验。
+PendSV 和 SysTick 的读回值必须等于配置位宽的最低优先级。主线还要求 SVC 能通过
+启动阈值，阈值与抢占分组对齐。非法配置返回 `RTOS_ERR_PARAM`。临界区嵌套、
+调用栈、FAULTMASK、M33 的 PSPLIM 或独占 MPU 冲突返回 `RTOS_ERR_BUSY`。
+失败路径恢复入口屏蔽值。BSP 必须使用特权 Thread 和 MSP 启动，启动成功后不返回。
+
+两种路径都保持 `top_of_stack` 为 TCB 首字段，软件基本帧 10 字，硬件基本帧 8 字。
+Armv6-M 与 Armv7-M 系列基本帧的 EXC_RETURN 为 `0xFFFFFFFD`。
+Armv8-M 仅覆盖单一非安全上下文，S 与 ES 为零，基本帧用 `0xFFFFFFBC`，浮点扩展帧
+用 `0xFFFFFFAC`。见 [Arm 异常模型](https://documentation-service.arm.com/static/64c7832738511951cb7a246e#page=27)。
+后续章节中的寄存器样例和魔数以 Armv7E-M 为准。
 
 ## 4.1 两级现场保存的分工
 
@@ -819,7 +855,7 @@ flowchart TB
 
 端口设置FPCCR.ASPEN/LSPEN。浮点上下文活跃时，硬件可先预留扩展区，推迟低半浮点寄存器写入。PendSV检测EXC_RETURN.bit4=0，执行保存高半S16-S31的浮点指令；存在待保存lazy上下文时，硬件先落实该上下文。真正跨任务切换仍需完整保留所需现场，lazy不是“浮点任务只用基本帧”的许可。
 
-任务先前执行过浮点指令，当前函数没有float局部变量，也可能携带活跃浮点上下文。因此栈预算按最坏调用链、可能的扩展现场、对齐及裕量建立；96字只是API接受下限。MSP另计嵌套IRQ、PendSV内C提交、8字节临时mask保存及启动残留调用链。栈水印只能反映已发生路径，不证明所有异常深度都覆盖。
+任务先前执行过浮点指令，当前函数没有 float 局部变量，也可能携带活跃浮点上下文。栈预算要计入最坏调用链、扩展现场、对齐及裕量。创建下限见 2.2。MSP 另计嵌套 IRQ、PendSV 内 C 提交、8 字节临时掩码保存及启动残留调用链。栈水印只能反映已发生路径。
 
 ## 4.2 PendSV 逐指令流程
 
@@ -1035,6 +1071,41 @@ RTOS 的同步原语负责等待与交付资格，驱动负责 DMA 可达性、�
 
 ---
 
+## 4.8 空闲 Tick 合并
+
+常规空闲钩子执行 WFI。`RTOS_CONFIG_TICKLESS_IDLE=1` 时，弱钩子只在 Idle 独占就绪集合时
+尝试合并多拍。它使用内核时钟驱动的 24 位 SysTick，只适用于浅睡眠。强定义覆盖
+`rtos_idle_hook` 会取代整个默认钩子。关闭该选项时正常 Tick 和切换路径没有额外判断。
+
+1. 确认没有继承的屏蔽，在 PRIMASK 下复查调度状态、就绪位图、同级环、切换候选、
+   待决异常和浅睡条件。只有最低优先级位仍不足以判断空闲，同级环还可能包含应用任务。
+2. 设正常一拍为 P 个周期，本拍尚余 L。最多合并 `floor(2^24/P)` 拍，若存在有限等待，
+   再取与链首距离的较小值 N。只剩一拍或 P 小于 4096 时保持原重载并普通 WFI。
+3. 暂停计数后复查待决状态，装载覆盖 `L + (N-1) × P` 个时钟的区间。保持 PRIMASK
+   执行 WFI，已使能的外部中断可唤醒处理器，在补时完成后进入处理函数。
+4. 到达整段末尾时只补 N−1 拍，保留待决的真实 SysTick 处理最后一拍的等待、超时与调度。
+   外设提前唤醒时按已消耗的完整拍数补时，下一拍只走剩余部分，随后恢复 P。
+   因为没有越过第一个到期节点，这段补时不需要逐一执行调度器 Tick。
+5. 恢复中断前调用板级 `rtos_port_compensate_ticks`。F446 参考实现要求内核与共享 HAL
+   时基均为 1 kHz。使用独立 HAL 时间源的移植须提供空实现，避免重复补时。
+
+PRIMASK 会使所有可屏蔽 IRQ 在唤醒后等待恢复流程。重编程时停表和首段最小 128 个
+周期会引入累计误差，外设频繁唤醒时尤其需要实测。该模式假设时钟持续运行、无长时 NMI
+或调试停机，不能跨 STOP、动态变频或多个未处理的 SysTick 周期。精确墙钟应另用独立时基。
+
+## 4.9 栈底 MPU 写保护
+
+`RTOS_CONFIG_MPU_STACK_GUARD=1` 独占 ARMv7-M MPU。启动前若无区域返回
+`RTOS_ERR_PARAM`，若 MPU 已配置启用或任一区域仍启用则返回 `RTOS_ERR_BUSY`。
+在首个任务进入 SVC 前及 PendSV 真正换入任务时，端口将区域 0 指向
+`align_up(stack_base, 32)`，设为普通片内 SRAM、只读、不可执行，打开特权背景映射及
+MemManage。读取仍可用于栈水位和故障诊断。旧任务的寄存器在旧保护区仍生效时先保存。
+
+保护带和向上对齐间隙消耗 32 到 60 字节，任务最小栈由 96 字提高至 112 字。
+这是一道当前任务的写保护。大栈帧跨过区域、其他任务的栈、MSP 和 DMA 写入均可能绕过它。
+普通写违规检查 DACCVIOL 与 MMARVALID，异常压栈需另查 MSTKERR、MLSPERR 及故障升级。
+已有 MPU 分区或外部存储属性需求的 BSP 应保持关闭并自行规划区域。
+
 # 第五章 任务管理: 每个 API 的逐步执行流程
 
 任务管理不是只改一个状态枚举。一次create要建立存储、地址身份、初始现场和运行资格；一次delete要撤回全部索引并保证CPU已不再使用将被释放的栈。业务集成还要管理arg、外设和普通缓冲，内核不会随任务删除自动推断这些资源的所有权。
@@ -1048,6 +1119,8 @@ RTOS 的同步原语负责等待与交付资格，驱动负责 DMA 可达性、�
 | rtos_task_create | 动态寿命业务任务 | 栈字数；状态码及成功句柄 | Thread、heap可用，arg持久；可能立即抢占 |
 | rtos_task_create_static | 预先规划存储的任务 | 调用方TCB/8字节对齐栈；状态码 | Thread；存储不可在任务仍运行时重用 |
 | rtos_task_delete | 已完成外部停机协议后的任务撤销 | NULL/显式current都为自删 | 仅Thread；不自动清业务heap/设备 |
+| rtos_task_get_id | 记录已发布任务的创建编号 | 仅成功写回 32 位编号 | 仅 Thread，查询期间任务须有效 |
+| rtos_task_check_exit | 确认同一代静态任务已切出 | 非阻塞，尚未退出返回 BUSY | 仅 Thread，管理方独占生命周期，保持 TCB 与栈有效 |
 | rtos_task_suspend/resume | 管理运行资格 | 状态码 | suspend 中止尚未完成的等待。已授予的资源按对应对象的规则处理 |
 | rtos_task_yield | 同级轮流 | void | Thread；不帮助低优先级绕过当前高优先级 |
 | rtos_task_delay | 相对暂停 | tick；void | RUNNING Thread且外层可切换 |
@@ -1071,7 +1144,7 @@ RTOS 的同步原语负责等待与交付资格，驱动负责 DMA 可达性、�
 | static | 固定任务集合、确定RAM布局、避免运行期分配 | TCB与栈真实大小、8字节栈对齐、参数寿命、删除后重用时机 |
 | dynamic | 按连接/工作阶段创建，允许分配失败 | TCB 和栈独立分配，考虑块头、对齐、碎片、失败回滚及低内存回收耗时 |
 
-动态创建先检查 Thread、非空输出和入口、合法优先级、至少 96 字，以及请求是否超出配置堆扣除 TCB 裸大小后的上界。TCB 和栈分别走堆分配快路径；其中任一次失败时，创建线程尝试回收一批已切出的动态自删任务，有回收才重试该次分配，最多重试一次。最终申请失败返回 `RTOS_ERR_NO_MEM`，回滚本次已分配块并保留原输出句柄。低内存路径耗时随该批待回收任务数增长，动态创建应放在可以容纳这种延迟的任务上下文。
+动态创建先检查 Thread、非空输出和入口、合法优先级、最小栈字数，以及请求是否超出配置堆扣除 TCB 裸大小后的上界。TCB 和栈分别走堆分配快路径。其中任一次失败时，创建线程尝试回收一批已切出的动态自删任务，有回收才重试该次分配，最多重试一次。最终申请失败返回 `RTOS_ERR_NO_MEM`，回滚本次已分配块并保留原输出句柄。低内存路径耗时随该批待回收任务数增长，动态创建应放在可以容纳这种延迟的任务上下文。
 
 动态入口只在构造成功后写入输出句柄。调用方应先将句柄设为 NULL，收到
 `RTOS_OK` 后再对外发布。静态入口检查自然对齐、长度、优先级和地址区间，
@@ -1099,14 +1172,21 @@ flowchart TD
 
 </details>
 
-共用task_create_core按以下顺序构造：
+两阶段发布还需要保护负责构造的线程。例如 A 创建任务 B，在填充 B 的栈时被 C 抢占。
+如果 C 能立即删除 A，B 的保留登记永远无法发布，动态路径还会留下两块无法归还的存储。
+`create_task` 在第一笔分配或预留前设置创建者的 `is_creating_task`。此时 C 尝试删除 A
+会收到 `RTOS_ERR_BUSY`，同一创建者重入创建也返回该错误。管理线程要给 A 运行机会，
+若曾挂起 A，应先恢复它。通过标记保护这段操作，不需要在栈填充期间持续屏蔽中断。
+
+静态和动态入口共用 `construct_task`。失败时先完整回滚本次申请，再解除创建者保护。
+成功时的发布顺序如下。
 
 1. 静态入口先检查 TCB 与栈区间是否溢出或相互重叠。进入共用构造后，在临界区
    核对登记。TCB 地址已保留时返回 `RTOS_ERR_ALREADY`。静态请求若与其他已登记
    任务的 TCB 或栈重叠，则返回 `RTOS_ERR_PARAM`。
 2. 静态和动态创建将参数组装为私有构造配置。共享预留阶段初始化 TCB 字段与栈范围，赋 `task_id`，置 `INITIALIZING` 并插入地址对应的桶内链。此时尚未就绪，并发创建仍能看到已保留的范围。
 3. 退出临界区，复制/截断name，调用port构造初始帧，建立magic和perf登记/水印。较大的栈填充在临界区外完成。
-4. 再进临界区，将任务入就绪环并置READY；动态入口在此发布`*tcb_out`。
+4. 在同一临界区将任务入就绪环并置 READY，动态入口发布 `*tcb_out`，最后解除创建者保护。
 5. 若系统已运行且新任务优先级更高，请求调度，退出后新任务可能在create返回前运行。
 
 地址保留解决“另一个调用用同TCB覆盖构造中对象”；句柄先于READY抢占发布解决“任务已运行，调用方句柄尚未写”的窗口。但这不是自动join协议：新任务若很快自删，创建者随后再用旧句柄仍可能失效。arg中业务数据也必须先构造，不能在create返回后才填写而无启动握手。
@@ -1171,7 +1251,60 @@ Idle 平时负责回收，动态创建遇到任一次堆分配失败时也会回
 空闲堆仍可能受到积压影响。低内存动态创建的总耗时随本轮实际回收项数增长，单项释放
 仍占用临界区，不能把它当成固定耗时的任务创建保证。
 
-当前没有通用task join/引用计数API。业务ACK通常只表示“已停止某段工作”，不能自动证明worker已经经过最后一次异常交接。对静态存储重建和外部句柄回收，管理方须另行安排可证明的结束阶段，不能发一个停止通知就立刻memset TCB和栈。
+### 5.2.3 静态任务如何确认退出
+
+收到停机确认时，目标任务可能还在自己的栈上执行删除逻辑，PendSV 也可能尚未保存最后一次现场。
+管理线程先在任务存活且尚不允许退出时调用 `rtos_task_get_id`，再请求协作退出。
+`rtos_task_check_exit` 在同一临界区核对以下条件。
+
+| 检查 | 结果及原因 |
+|---|---|
+| 存储确属静态任务且创建编号一致 | 不一致返回 `RTOS_ERR_PARAM`，拒绝用旧编号回收新任务的存储 |
+| 已标记 `DELETED` 且已离开活任务登记 | 未满足返回 `RTOS_ERR_BUSY`，等待目标完成内部清理 |
+| `current_tcb` 和 `next_tcb` 都不再指向目标 | 仍被占用返回 `RTOS_ERR_BUSY`。全部满足才返回 `RTOS_OK` |
+
+查询不阻塞，也不持有任务引用。应用须独占重建权，保持 TCB 和栈有效，撤销 IRQ、
+回调及业务方的外部引用。禁止在删除钩子中确认退出或传入已释放的动态地址。
+32 位编号会回绕，不承担跨复位或整圈分配的身份验证。
+
+下面的管理线程示例要求目标专用通知位 0 表达退出，收到后先归还业务资源再自删。
+5.7 的常驻 worker 使用 VALUE 通知，不能直接充当目标。示例限制重试次数，
+实际耗时还受调度影响。任何失败或超时都需继续保留原存储。
+
+<!-- example-function: ai_example_request_exit -->
+
+```c
+rtos_status_t ai_example_request_exit(rtos_tcb_t *task)
+{
+    /* Independent protocol. The target dedicates notification bit 0 to shutdown.
+     * Its owner serializes recreation and keeps the static storage throughout. */
+    uint32_t task_id;
+    rtos_status_t status = rtos_task_get_id(task, &task_id);
+
+    if (status != RTOS_OK) {
+        return status;
+    }
+
+    status = rtos_task_notify(task, 1U, RTOS_NOTIFY_BIT);
+    if (status != RTOS_OK) {
+        return status;
+    }
+
+    /* Bound the number of retries. Each delay gives the target time to exit. */
+    for (uint32_t attempt = 0U; attempt < 10U; ++attempt) {
+        status = rtos_task_check_exit(task, task_id);
+        if (status != RTOS_ERR_BUSY) {
+            return status;
+        }
+
+        rtos_task_delay(1U);
+    }
+
+    status = rtos_task_check_exit(task, task_id);
+
+    return (status == RTOS_ERR_BUSY) ? RTOS_ERR_TIMEOUT : status;
+}
+```
 
 ## 5.3 rtos_task_suspend(): 从任何状态拉停一个任务
 
@@ -1241,8 +1374,18 @@ delay(n)的到期点来自调用时now+n。周期任务若每次“处理5tick�
 | 工作及时结束 | 105 | 110 | 5tick |
 | 恰好到边界才调用 | 110 | 120 | 10tick，选择严格未来点 |
 | 已错过两周期 | 125 | 130 | 5tick，跳过过期周期 |
+| 等待 100 时被提前挂起并恢复 | 97 | 100 | 3 Tick，沿用上次的未来目标 |
 
-算法用无符号elapsed=now-last；若period>elapsed则推进一个period并睡剩余量，否则按elapsed/period跳过错过周期到最近未来点。它不全速补做每个错过周期，避免长期占满CPU，但错过业务次数需要应用另做记录。last不是任意未来时间戳，也不能跨多个完整2³²周期仍期待唯一推算；业务应保持正常调用和有界时间跨度。
+先按无符号模减法计算 `elapsed = now - last`。在半圈内，`elapsed` 代表从上次计划点
+经过的 Tick 数。未满一个周期时，下一次目标为 `last + period`。已经到期或超期时，
+用 `now + (period - elapsed % period)` 找到严格晚于现在的首个原相位点。错过的业务次数
+由应用另行记录。全程按 32 位无符号值计算，跨零点也适用。
+
+`suspend` 把任务从延时链摘除，`resume` 仅使其就绪，原来的 `delay_until` 可能提前返回。
+若同一任务再次调用时上次目标仍在未来，`elapsed` 落在半圈外，内核保留原目标，只等待
+`last - now`。该分支无法区分提前恢复和长时间停机，调用方必须让周期和相邻调用间隔
+都小于半圈。长停机后先用当前 Tick 重建相位。需要业务严格到点执行时，提前恢复后还要
+核对本轮是否已经到期，避免先执行一轮工作再进入下一次等待。
 
 <!-- example-function: ai_example_handbook_periodic -->
 
@@ -1344,12 +1487,27 @@ set_priority的输入是用户基础优先级，不直接覆盖继承后的最�
 | rtos_assert_fail | 断言点原上下文，默认死循环 | 可能发生在ISR/临界区；不能依赖同一被屏蔽IRQ完成printf |
 | rtos_idle_task | 内部长期任务主体 | 应用不直接当普通函数调用或重新创建替换 |
 
-idle 每 256 次自身循环安排栈巡检，间隔取决于 idle 运行机会。巡检按桶遍历活任务登记表，包含永久阻塞及挂起任务，也覆盖没有获得性能登记槽的任务。每桶在临界区内保存有界数量的异常候选，出临界区后逐一复核任务存活及异常状态，再调用钩子。`CHECK_FOR_STACK_OVERFLOW=1` 检查 TCB magic 与保存 SP 下界，`=2` 额外检查实际栈底第一字。巡检用于发现已发生的损坏，触发时机依赖 idle 和候选收集容量。
+F446 日常构建保留内核的弱断言与栈溢出处理。只有 `FIRMWARE_SELFTEST` 或
+`FIRMWARE_ROBUSTNESS` 变体才链接用于记录并返回的溢出钩子。基准固件通过
+`FIRMWARE_BENCH` 独占 TIM6 中断，手动故障注入需显式启用 `FIRMWARE_FAULT_TASKS`。
+故障捕获与故障注入独立。捕获端从 CMSIS 掩码解码 CFSR，硬件压栈出错
+（MSTKERR 或 STKERR）时，即使 SP 在 SRAM 内，也跳过异常帧解引用，
+保留栈指针、异常返回值和故障寄存器供定位。
+
+Idle 每 256 次自身循环安排栈巡检，间隔取决于 Idle 运行机会。巡检按桶遍历活任务登记表，
+包含永久阻塞及挂起任务，也覆盖没有获得性能登记槽的任务。`CHECK_FOR_STACK_OVERFLOW=1`
+检查 TCB 标记及保存 SP 下界，`=2` 额外检查栈底第一字。该机制发现已经发生的损坏。
+
+`collect_stack_candidates` 每批保存最多 4 个异常候选，每个含 TCB 地址和任务编号，
+32 位目标上的局部数组占 32 字节。增加性能登记容量不会扩大这个数组。
+批次满时，内核在下次进入临界区后按登记和编号复核上批末项，再从它的后继继续。
+若末项已被删除或重建，本轮停止扫描该桶，下次巡检从桶首重新开始。这个上限约束
+异常候选存储，健康节点仍可能在一次临界区内遍历完整个桶。
 
 巡检先在临界区收集异常候选。每次回调前，`report_stack_corruption()` 再于同一临界区
-确认地址仍属完整登记的任务，且当前栈检查仍异常，随后暂停调度。临界区退出后才执行
-钩子，返回后恢复调度。这样，上一次回调返回后候选已被其他任务删除，或同址重建后栈已健康，
-后续便跳过旧候选；不会仅凭早先保存的指针向新任务报告旧故障。
+确认地址仍属完整登记的任务，创建编号一致且当前栈仍异常，随后暂停调度。临界区退出后才执行
+钩子，返回后恢复调度。若上一次回调返回后候选已被删除或同址重建，即使新任务栈也有异常，
+只要编号不同，本轮也跳过该旧候选，等待后续独立巡检。
 
 暂停调度只覆盖这一次异常回调。硬件 IRQ 继续运行，可完成不依赖其他任务的硬件诊断；
 其他 Thread 不能在回调期间抢占并删除其借用的 TCB。任务删除接口本身禁止 ISR 调用。
@@ -1361,7 +1519,7 @@ idle 每 256 次自身循环安排栈巡检，间隔取决于 idle 运行机会�
 应短小返回或执行受控复位；默认无限循环则保持调度停止。栈地址若已被破坏成不可读地址，
 检查本身仍可能 Fault，不能把借用保护或 canary 检查当作任意内存损坏后的隔离保证。
 
-完整调用语义、输出变化及端口导出分类继续查[公共契约](ai/contracts_kernel.md)，实际实现定位到[rtos_task.c](../RTOS/Core/Src/rtos_task.c)、[rtos_wait.c](../RTOS/Core/Src/rtos_wait.c)和[rtos_sched.c](../RTOS/Core/Src/rtos_sched.c)。应用使用示例时须提供完整对象、存储和初始化条件。
+完整调用语义、输出变化及端口导出分类继续查[公共契约](ai/contracts_kernel.md)，实际实现定位到[rtos_task.c](../BitRTOS/Core/Src/rtos_task.c)、[rtos_wait.c](../BitRTOS/Core/Src/rtos_wait.c)和[rtos_sched.c](../BitRTOS/Core/Src/rtos_sched.c)。应用使用示例时须提供完整对象、存储和初始化条件。
 
 ---
 
@@ -1371,7 +1529,7 @@ idle 每 256 次自身循环安排栈巡检，间隔取决于 idle 运行机会�
 
 阅读本章时须区分三个时刻：give 完成授予、等待任务成为 READY、take 返回到业务代码。前两者发生在内核临界区中，最后一个还要等待任务获得 CPU。信号量传递的是领取资格，不携带完成结果数据；业务数据若由多个执行者共同修改，还需要自己的发布与一致性协议。
 
-精确原型和参数契约见 [rtos_sem.h](../RTOS/Core/Inc/rtos_sem.h) 与 [信号量契约](ai/contracts_ipc_memory.md#信号量)；实现位于 [rtos_sem.c](../RTOS/IPC/rtos_sem.c)，共用等待机制位于 [rtos_wait.c](../RTOS/Core/Src/rtos_wait.c)。本章的步骤是实现说明，不是要求应用直接调用内部调度或链表函数。
+精确原型和参数契约见 [rtos_sem.h](../BitRTOS/Core/Inc/rtos_sem.h) 与 [信号量契约](ai/contracts_ipc_memory.md#信号量)；实现位于 [rtos_sem.c](../BitRTOS/IPC/rtos_sem.c)，共用等待机制位于 [rtos_wait.c](../BitRTOS/Core/Src/rtos_wait.c)。本章的步骤是实现说明，不是要求应用直接调用内部调度或链表函数。
 
 ## 6.1 数据结构
 
@@ -1535,7 +1693,7 @@ rtos_status_t ai_example_wait_signal(void)
 
 互斥锁解决“共享资源的一组访问只能由一个任务执行”的问题。与信号量相比，它增加了拥有者和递归计数，因此可以拒绝其他任务释放、识别同任务重入，并根据等待关系对拥有者进行优先级继承。继承缩短的是被中等优先级任务推迟的机会，不能替业务完成设备操作、保证锁按时释放或解除死锁。
 
-声明见 [rtos_mutex.h](../RTOS/Core/Inc/rtos_mutex.h)，精确调用规则见 [互斥锁契约](ai/contracts_ipc_memory.md#互斥锁)，实现见 [rtos_mutex.c](../RTOS/IPC/rtos_mutex.c)。本实现已经使用有界全图求解，不能再按旧版一跳 PI 说明当前行为。
+声明见 [rtos_mutex.h](../BitRTOS/Core/Inc/rtos_mutex.h)，精确调用规则见 [互斥锁契约](ai/contracts_ipc_memory.md#互斥锁)，实现见 [rtos_mutex.c](../BitRTOS/IPC/rtos_mutex.c)。本实现已经使用有界全图求解，不能再按旧版一跳 PI 说明当前行为。
 
 ## 7.1 数据结构与注册表
 
@@ -1554,11 +1712,11 @@ TCB 不维护逐任务持锁链，内核通过注册表反查一个任务持有�
 
 ## 7.2 rtos_mutex_take(mutex, timeout) 逐步流程
 
-take/give 只用于调度器启动后的任务上下文，即使 timeout 为 NO_WAIT 也拒绝 ISR。启动阶段可 init 对象，但不应在没有有效 current_tcb 时取锁。init/deinit 允许系统调用级 ISR 的实现路径与 take/give 的运行时拒绝不同，不能将这两个层次混为一谈。
+take/give 只用于调度器启动后的任务上下文。启动阶段可 init 对象。对已初始化的锁，即使指定 NO_WAIT，ISR 也会收到 `RTOS_ERR_ISR`。在启动线程尚无 `current_tcb` 时，take/give 均返回 `RTOS_ERR_SCHED`，保持拥有者和递归计数不变。这样可避免把“没有当前任务”这个空指针写入拥有者字段，造成一次无法配对的取锁。init/deinit 另允许系统调用级 ISR。
 
 ```text
 1. NULL → RTOS_ERR_NULL；未初始化 → RTOS_ERR_PARAM；ISR → RTOS_ERR_ISR。
-2. 进入临界区并复查 initialized，随后取得当前任务 cur。
+2. 进入临界区并复查 initialized，取得当前任务 cur。cur 为空 → RTOS_ERR_SCHED。
 3. owner 为空：owner=cur，recursion_count=1，返回 RTOS_OK。
 4. owner==cur：
    计数为 UINT32_MAX → RTOS_ERR_OVERFLOW，保持原所有权和计数；
@@ -1629,11 +1787,15 @@ V 是图中的不同拥有者数，不是系统全部任务数。计算时不能
 
 | 变化来源 | 先完成的链/所有权操作 | 继承后处理 |
 |---|---|---|
-| 超时 | 从延时链和等待链摘除，记录 TIMEOUT | `mutex_waiter_left` 匹配注册锁后重算当前图 |
+| 超时 | 从延时链和等待链摘除，记录 TIMEOUT | 由 `rtos_internal_mutex_waiter_timed_out` 判断可否合并相邻撤销，至迟在该组最后一项重算 |
 | 挂起仍在等待的任务 | 撤销其等待，记录 DELETED，置 SUSPENDED | 撤销该等待边的捐赠；恢复后不当作取锁成功 |
 | 删除等待任务 | 从等待链摘除，之后注销该任务 | 原调用不返回；图不再计入此等待边 |
 | deinit 锁 | 先撤销待确认交接（若有），清 owner、唤醒仍在等待链上的任务为 DELETED、注销锁 | 在注销后的注册表上重算旧 owner 与其他拥有者 |
 | 删除持锁任务 | 扫描其持有锁，逐把移交给最高等待者或置空 | 每次拓扑变化后刷新包含旧 owner 的图 |
+
+**同一把锁的连续超时。** 设低优先级任务持锁后延时，三个等待者在同一 Tick 到期，且在延时链相邻。SysTick 分别摘除三个等待者、提交各自的超时结果并按原顺序恢复就绪资格。前两人离链时只清除各自的互斥等待标记，最后一人离链时按剩余依赖重算继承。此处节省的是重复的全图求解，每个等待的完成操作仍须逐个执行。
+
+判断只查看新的延时链首。它必须仍在等待同一把锁，且 `wake_tick` 完全相同。锁的拥有者须存在、既非 READY 也非 RUNNING，并且没有等待另一把互斥锁。这样的拥有者处于捐赠链末端，临时优先级变化不会传播到其他锁或改变就绪环同级顺序。整组更新在同一临界区内完成。遇到异锁、其他对象、不同截止时刻、可运行拥有者或传递继承链时立即执行完整重算。挂起和删除仍按每次撤销处理。估计最坏 Tick 时间时应按无法合并的情形预算。
 
 超时与 give 仍是先完成者决定结果：若移交先完成，任务已是新 owner，即使随后尚未运行就被挂起，也不会自动撤销这次成功。它可能在 SUSPENDED 状态持锁，使其他任务一直等下去。若随后被删除，则按任务删除路径移交它持有的锁；不能只看“take 尚未返回”就断言它不拥有资源。
 
@@ -1712,7 +1874,7 @@ rtos_status_t ai_example_mutex_update(uint32_t value)
 
 要分别设计消息顺序、等待者选择和背压。尾插头取形成 FIFO 消息流；to_front 可在消息流前端插入；有多个阻塞调用时按有效任务优先级选候选。这三者不是一个优先级队列协议，也不自动保证低优先级消费者最终获得服务。
 
-声明见 [rtos_queue.h](../RTOS/Core/Inc/rtos_queue.h)，逐项契约见 [消息队列契约](ai/contracts_ipc_memory.md#消息队列)，实现见 [rtos_queue.c](../RTOS/IPC/rtos_queue.c)。
+声明见 [rtos_queue.h](../BitRTOS/Core/Inc/rtos_queue.h)，逐项契约见 [消息队列契约](ai/contracts_ipc_memory.md#消息队列)，实现见 [rtos_queue.c](../BitRTOS/IPC/rtos_queue.c)。
 
 发送和接收各自共用首次尝试与防御性重试的状态循环。完成直传或代入队的一方先复制数据，再发布等待结果并将节点摘链。服务任务的绝对截止时间在接收路径持锁换算，以保留首次登记和重试的原始预算。
 
@@ -2055,7 +2217,7 @@ read_result 取得的是最新受保护结果快照，不保证与某次 publish
 
 事件位与等待模式是两个参数：ANY/ALL 指定判定方式，CLEAR_ON_EXIT 位于 mode 的 bit24。该模式位不是 event->bits 中必须占用的一个内部业务位。头文件约定应用用低24位；当前uint32_t实现没有掩码或拒绝高8位，也没有可调事件位数宏，不能将这一实现遗漏宣传为已定义的32位扩展接口。
 
-精确接口见 [rtos_event.h](../RTOS/Core/Inc/rtos_event.h) 和 [事件组契约](ai/contracts_ipc_memory.md#事件组)，实现见 [rtos_event.c](../RTOS/IPC/rtos_event.c)。
+精确接口见 [rtos_event.h](../BitRTOS/Core/Inc/rtos_event.h) 和 [事件组契约](ai/contracts_ipc_memory.md#事件组)，实现见 [rtos_event.c](../BitRTOS/IPC/rtos_event.c)。
 
 ## 9.1 rtos_event_wait(bits, mode, timeout)
 
@@ -2186,7 +2348,7 @@ rtos_event_bits_t ai_example_wait_event(void)
 timer则把回调集中交给一个服务任务。它不等于硬件定时器：到期判断依赖内核tick，
 实际执行还要等服务任务获得CPU。精确采样边沿、脉冲或严格时限不能仅靠缩小软件period实现。
 
-本章核对[rtos_timer.c](../RTOS/Services/rtos_timer.c)和[rtos_timer.h](../RTOS/Core/Inc/rtos_timer.h)。
+本章核对[rtos_timer.c](../BitRTOS/Services/rtos_timer.c)和[rtos_timer.h](../BitRTOS/Core/Inc/rtos_timer.h)。
 逐项签名见[定时器API契约](ai/contracts_services_usb.md#api-rtos_timer_create)。
 
 ## 10.1 架构: 服务任务串行处理控制与回调
@@ -2199,14 +2361,14 @@ timer则把回调集中交给一个服务任务。它不等于硬件定时器：
 
 ```text
 任务 / 合法 ISR
-    start / stop / change_period / delete
-        ↓ { 命令类型, timer指针, 新周期, generation }
+    start / start_at / stop / change_period / delete / fence_submit
+        ↓ { 命令类型, timer 指针或 NULL, 周期或时刻或票号, generation }
     16条命令队列
         ↓ 唤醒服务任务，或等到最近timer到期
     TIMER：处理命令 → 更新活跃链 → 在任务上下文派发回调
 ```
 
-命令队列长度是实现常量`TIMER_CMD_QUEUE_LEN=16`。默认服务任务优先级30、栈256个
+命令队列长度是实现常量`TIMER_COMMAND_QUEUE_CAPACITY=16`。默认服务任务优先级30、栈256个
 32位字，参数来自rtos_config。优先级数值越小越高，30是较低优先级，不能从配置注释
 “建议较高”推断它可以抢占控制任务。持续就绪的高优先级任务会推迟所有回调。
 
@@ -2219,7 +2381,7 @@ timer则把回调集中交给一个服务任务。它不等于硬件定时器：
 | 存储 | 内容 | 归属及寿命 |
 |---|---|---|
 | `rtos_timer_t` | 状态、mode/period/expire、回调/参数/name、generation、next/prev | 调用方提供；内核借用地址，不负责free |
-| 命令队列元素 | type、timer指针、new_period、generation | 命令按值复制；所指对象没有被复制 |
+| 命令队列元素 | type、timer 指针、value、generation | 周期、绝对期限及屏障票号共用 value。命令按值复制，目标对象仍由应用保管 |
 | 活跃链 | 按相对当前tick的到期先后排序的双向节点 | 服务任务临界区内维护；插入O(T)，已知节点摘除O(1) |
 | 当前回调标记 | `s_callback_timer` | 防止已摘链但回调未结束的对象被create覆盖 |
 | TIMER的TCB/栈及队列数组 | 模块内static对象 | 与子系统同寿命，不依赖通用heap |
@@ -2234,6 +2396,9 @@ timer则把回调集中交给一个服务任务。它不等于硬件定时器：
 | `rtos_timer_init()` | Thread启动阶段建立服务 | 队列与服务任务初始化成功 |
 | `rtos_timer_create()` | 对象、name、callback、arg、tick周期、模式 | 建立停止对象；不会自动start |
 | `rtos_timer_start()` | 启动/重启 | 普通调用只是命令被接受，尚未保证执行 |
+| `rtos_timer_start_at()` | 绝对首次到期 Tick | 服务延后时保持指定相位 |
+| `rtos_timer_fence_submit()` | 非阻塞提交 FIFO 屏障 | 成功输出非零票号 |
+| `rtos_timer_fence_poll()` | 轮询已取得的票号 | 仍忙返回 RTOS_ERR_BUSY |
 | `rtos_timer_stop()` | 停止未来派发 | 命令被接受，已进入回调不被撤销 |
 | `rtos_timer_change_period()` | 更新tick周期 | 命令被接受；停止对象不因此启动 |
 | `rtos_timer_delete()` | 逻辑删除 | 命令被接受，不是存储回收屏障 |
@@ -2306,18 +2471,22 @@ generation，返回 `RTOS_ERR_PARAM`，不会把已删除或同址新建的对�
 外部命令。工程上让回调仅做有限短操作或尝试投递工作，长运算、打印、外设等待交给独立任务。
 非阻塞投递也可能失败，必须定义丢弃/合并/错误统计策略；定时到达不等于业务已经完成。
 
-## 10.3 timer_handle_cmd 的四种命令
+## 10.3 定时器命令
 
 | 命令 | 原状态 | 生效动作 | 重要后果 |
 |---|---|---|---|
 | START | 活跃或停止 | 若在链先摘；清停用标记；expire=处理时刻+period，再入链 | 重复start重计时；起点不是API入口时刻 |
+| START_AT | 活跃或停止 | 同样重排，expire 直接取绝对目标 | 逾期回调仍按指定目标递推 |
+| FENCE | 无目标对象 | 消费 FIFO 之前的操作后发布票号 | 回调内消费时延迟至回调结束并完成重插检查 |
 | STOP | 活跃 | 摘链，置deactivated | 不会中断已经运行的回调 |
 | STOP | 回调中已摘链 | 置deactivated，收尾不重插 | active=0时不能当作无事可做 |
 | CHANGE_PERIOD | 活跃 | 摘链、改period、从当前tick重计时 | 改变当前相位 |
 | CHANGE_PERIOD | 停止/已摘链 | 仅改period | 不隐式start，回调收尾另判续期条件 |
 | DELETE | 任意有效状态 | 如在链则摘；清initialized、置deactivated | 逻辑失效不等于存储无人访问 |
 
-每条命令先检查初始化与 generation，再在自己的临界区串行生效；有序链插入仍可能扫描。
+服务初始化成功才允许投递。若队列初始化后服务任务创建失败，控制操作返回
+`RTOS_ERR_SCHED`，允许修正原因后重试初始化。对象命令检查初始化与 generation，
+再在自己的临界区串行生效。有序链插入仍可能扫描。
 普通任务/ISR 成功提交只表示入队，最终应用时已经失效的旧命令会被拒绝。TIMER 回调自身
 命令在已接纳的 FIFO 前缀之后同步应用，返回本次实际应用结果；前缀删除目标时会返回
 `RTOS_ERR_PARAM`。多个独立 API 调用不构成应用事务。有多个控制者时，应明确谁能
@@ -2354,6 +2523,16 @@ sequenceDiagram
 内存回收、任意野指针或其他对象族的通用旧句柄保护。
 
 ### 10.4.2 没有完成确认就不能回收存储
+
+先停止新命令源并等所有在途 API 调用退出，再成功提交 DELETE 和 FENCE。FENCE 使用
+同一 FIFO，分配票号和零等待入队在一个临界区内，失败不改输出票号。删除成功而屏障入队失败时
+只重试屏障。服务任务消费普通屏障时发布已完成票号。若在回调内同步排空前缀，暂存最后一个
+票号，直至回调返回、重插判断结束才发布。后续无关回调不会使已完成票号回到忙状态。
+三个全局 32 位计数值不随定时器数目增长。
+
+轮询只使用本次启动真实取得的票号，按无符号差值比较，须在票号前进半圈前消费。
+`RTOS_ERR_BUSY` 时应让服务任务有机会运行。成功确认只覆盖队列前缀和相应回调，
+回调派生的外部工作仍需单独等待。后续命令、并发重建和未经协调的旧指针都不在保证内。
 
 外部delete返回OK时命令可能仍在队列中，回调也可能已进入或阻塞。回调内自删就地
 清状态后，服务循环在回调返回时仍访问节点。当前没有delete-and-join接口，禁止在回调
@@ -2446,7 +2625,7 @@ heap满足变长请求，固定pool满足固定尺寸借还，静态数组则直
 <a id="111-动态堆-first-fit--前向合并-32kb-静态缓冲"></a>
 ## 11.1 动态堆
 
-通用堆采用线性堆＋检查点结构，由 `RTOS/Memory/rtos_heap.c` 提供公共 API。
+通用堆采用线性堆＋检查点结构，由 `BitRTOS/Memory/rtos_heap.c` 提供公共 API。
 
 通用堆在一块静态缓冲区内按物理地址 first-fit 选块。释放时只检查一个相邻块，使单次释放
 保持固定成本。分配扫描时按需合并连续空闲块，使升序归还的相邻块仍可满足一个大请求。
@@ -2598,18 +2777,24 @@ rtos_status_t ai_example_heap_use(uint32_t bytes, uint32_t *last_byte)
 }
 ```
 
-[堆实现](../RTOS/Memory/rtos_heap.c) ·
+[堆实现](../BitRTOS/Memory/rtos_heap.c) ·
 [逐项契约](ai/contracts_ipc_memory.md#api-rtos_heap_alloc)
 
 
 
-## 11.2 固定块内存池: 分配 O(1)，释放 O(n)
+## 11.2 固定块内存池与可选占用位图
 
 ### 11.2.1 空闲块复用指针与完整成本
 
 调用方提供pool描述符和连续storage，块尺寸相同。空闲时头几个字节存next，借出后
-整块交给应用，没有额外逐块header。alloc只取链首并减计数O(1)；free先有界扫描空闲链
-拒绝重复归还，最坏O(block_count)，再入链。不能只数最后入链两次赋值而省略防御成本。
+整块交给应用，没有额外逐块 header。两种初始化方式共用同一套借还 API、空闲链和计数。
+
+| 初始化选择 | 分配 | 归还 | 适用情况 |
+|---|---|---|---|
+| `rtos_mempool_init` | O(1) 取链首 | 最坏 O(块数)，有界扫描空闲链排除重复归还 | 少量块、借还不频繁、无需额外位图 |
+| `rtos_mempool_init_indexed` | O(1) 校验链首位置及对应位，再取链首 | O(1) 校验占用位，清位后挂回链首 | 空闲块可能很多、归还路径有严格时延预算 |
+
+索引只回答“这块是否已借出”。设块首距池基址的偏移量为 `offset`，先验证范围及步长整除，再计算块号 `i = offset / block_size`。占用状态是 `bitmap[i / 32]` 的第 `i % 32` 位，1 表示已借出。分配遇到非法链首或已经置位的块返回 NULL。归还时该位为 0 则返回 `RTOS_ERR_ALREADY`。位图、链首与空闲计数在同一临界区提交，成功借出使已置位数加一、空闲数减一，成功归还相反。初始化两种池都要串起全部块，成本为 O(块数)，应安排在业务启动前。
 
 init按索引递增造块、每块挂链首，因此初始首分配为最后一块，地址不保证递增。应用
 编号应独立维护，不能按借出次序推断块身份。
@@ -2626,12 +2811,14 @@ base满足同一对齐要求，实际容量至少为有效块长×block_count。
 | API | 返回 | 调用方保证 |
 |---|---|---|
 | `rtos_mempool_init` | OK/参数错误 | 初始化阶段、足够storage、描述符与base寿命 |
+| `rtos_mempool_init_indexed` | OK/参数错误 | 同普通池，另提供有效的索引配置和长期可写位图 |
 | `rtos_mempool_alloc` | 块首地址/NULL | pool已初始化；借出块由调用方独占或按业务协议共享 |
 | `rtos_mempool_free` | OK、NULL/参数错误、ALREADY | 正确pool的精确块首；归还后停止访问 |
 | `rtos_mempool_get_free` | free_count，NULL为0 | 瞬时查询，不预留块 |
 
-free检查范围/边界、重复归还、链扫描上界及满计数异常；不检查是否还有业务引用，也
-不清敏感数据。在用块未全部停用时禁止重新init，当前会直接重建空闲链，没有活跃借用守卫。
+索引配置 `rtos_mempool_index_t` 中的 `bitmap` 指向自然对齐的 `uint32_t` 数组，`word_count` 按字计。块数 N 大于 0 时最少需要 `1 + (N - 1) / 32` 个字。例如 65 块需要 12 字节。位图使用区不能与池控制块或块存储重叠，初始化只清零所需的字。配置对象可为局部变量，内核保存的是位图指针。F446 上每个池控制块的 `alloc_bitmap` 指针占 4 字节，普通池该指针为 NULL。与旧版对象布局混用会读写错误的地址，更新时需一并重新编译使用公共结构的模块。
+
+两种池都会拒绝越界地址、块内地址和重复归还。占用位无法识别同址再次分配后的旧指针，也不跟踪业务引用或清除敏感内容。重建空闲链前必须停止访问、收回所有借出块。用普通接口重新初始化会解除位图关联。
 
 ### 11.2.3 观察表对描述符寿命的影响
 
@@ -2669,10 +2856,16 @@ rtos_status_t ai_example_pool_use(void)
 }
 ```
 
-变长记录可使用通用堆，申请失败后用 `rtos_heap_get_max_alloc()` 了解当前连续容量。固定
-尺寸、数量上界明确且频繁借还的记录可使用固定块池，分配 O(1)，释放的重复归还检查最坏为
-O(块数)。资源完全静态时可直接建数组。三者的跨任务缓冲归属均由应用管理。
-源码见 [rtos_mempool.c](../RTOS/Memory/rtos_mempool.c)。
+### 11.2.5 用小描述符交接大块数据
+
+[生产与消费示例](ai/examples/memory.c)中，`ai_example_frame_prepare` 建立 8 个 128 字节块、一个占用字和深度为 4 的队列。每条描述符只含指针和有效字节数，在 F446 上为 8 字节。有效载荷复制在队列临界区外完成，队列临界区内只复制描述符。
+
+1. 生产者借块并写入数据。无空闲块时立即返回 `RTOS_ERR_NO_MEM`。
+2. `ai_example_frame_publish` 以 NO_WAIT 发送。失败时生产者仍持有块，先归还再返回错误。成功后停止访问，接收任务可能在发送者返回前就已处理完并归还。
+3. 消费者成功接收后独占该块。`ai_example_frame_consume` 使用有效长度计算校验和并归还。关停时先阻止新投递，等在途生产者完成，再排空队列并回收消费者所持块。
+
+变长记录可使用通用堆，申请失败后用 `rtos_heap_get_max_alloc()` 了解当前连续容量。资源完全静态时可直接建数组。跨任务缓冲归属均由应用管理。
+源码见 [rtos_mempool.c](../BitRTOS/Memory/rtos_mempool.c)。
 
 ---
 # 第十二章 性能监视器
@@ -2681,7 +2874,7 @@ O(块数)。资源完全静态时可直接建数组。三者的跨任务缓冲�
 业务定义成功。CPU显示很低、系统一直打印、栈水位暂时充足，都不单独证明消息守恒、
 IRQ有进展或未来路径不会溢出。必须先核对统计开关、时基和窗口，再解释数值。
 
-本章依据[rtos_perf.c](../RTOS/Services/rtos_perf.c)、[rtos_perf.h](../RTOS/Core/Inc/rtos_perf.h)
+本章依据[rtos_perf.c](../BitRTOS/Services/rtos_perf.c)、[rtos_perf.h](../BitRTOS/Core/Inc/rtos_perf.h)
 及调度器的实际调用。精确字段和上下文见[性能契约](ai/contracts_services_usb.md#api-rtos_perf_get_system)。
 
 ## 12.1 配置与有效指标
@@ -2696,14 +2889,14 @@ IRQ有进展或未来路径不会溢出。必须先核对统计开关、时基�
 | `RTOS_CONFIG_PERF_USE_DWT` | 1 | get_cycles采用DWT还是内核tick |
 
 默认总监视器开、热点关。能读DWT、查询栈/内存池，不表示CPU与调度延迟已经采集。
-get_system输出CPU=0、idle=10000是关闭记账的占位值，不是板卡100%空闲证明。
+系统和任务快照都有 `valid_flags`。先检查查询返回值，再按位判断各组字段能否使用。热统计关闭时，系统 CPU 和 idle 都填 0，`RTOS_PERF_VALID_CPU` 清零。显示端应标为“未采集”。
 任务switch_count由调度器另外维护，不与perf全局切换总数混为一个计数器。
 
 | 指标 | 热统计关闭 | 热统计开启后仍有的边界 |
 |---|---|---|
 | uptime、登记任务身份、栈、pool | 仍可查询 | 表容量、对象寿命和计数宽度有限 |
-| CPU/idle比例 | 0/10000占位 | 已结算idle周期与墙上周期比，未单独扣除IRQ |
-| run_cycles/run_time_us | 没有切换记账，通常为0 | uint32累加；当前运行尾段未在查询时补结算 |
+| CPU/idle比例 | 0/0，CPU 有效位清零 | 包括查询时尚未切出的片段，未单独扣除 IRQ |
+| run_cycles/run_time_us | 没有切换记账，通常为0 | 快照补入当前运行尾段，累计计数为 uint32，微秒值由当前累计计数换算 |
 | 全局切换数/频率/派发延迟 | 热钩子未累计 | 合并PendSV请求、窗口变更、回绕影响解释 |
 | DWT短区间读数 | 可用 | 32位周期、频率及采样间隔约束 |
 
@@ -2715,9 +2908,9 @@ get_system输出CPU=0、idle=10000是关闭记账的占位值，不是板卡100%
 | API组 | 作用 | 使用规则 |
 |---|---|---|
 | get_system、reset | 管理系统测量窗口 | 一个明确观察者控制节奏，避免互相重置窗口 |
-| get_task、get_all_tasks | 填调用方结构/数组 | 处理容量、有效TCB和存储寿命 |
+| get_task、get_all_tasks、get_all_tasks_basic | 填调用方结构/数组，basic 跳过栈用量测量 | 处理容量、有效 TCB 和存储寿命，输出区独占至调用返回 |
 | get_memory | 聚合已登记pool及任务容量字段 | 不是整个RAM或通用heap分析器 |
-| get_cpu_usage、get_switch_rate | 读上次系统查询缓存 | 不主动更新，可能陈旧 |
+| get_cpu_usage、get_switch_rate | 读上次系统查询缓存 | 不主动更新，可能陈旧，快速读数不含有效标记 |
 | get_cycles、cycles_to_us | 原始时基及换算 | 核对DWT/tick实际单位和短区间前提 |
 | init、on_scheduler_start、on_context_switch、on_pend_switch等 | 由内核初始化/记账调用 | 应用不可伪造钩子“修正”统计 |
 | task_registry_count、task_at | 内部巡检 | 原始指针不带所有权或寿命锁 |
@@ -2737,6 +2930,8 @@ Tick回退：get_cycles → 内核tick_count，函数名不变但单位改变
 168 MHz 下 DWT 约 25.565 秒一圈，480 MHz 下约 8.948 秒一圈。跨零但不到一圈可用
 无符号减法处理，跨一圈或多圈则无法只凭两个读数恢复圈数。每 Tick 中断与实际上下文
 切换具有不同的触发条件，持续运行任务也需要满足这一采样间隔。
+
+热统计开启且窗口计数差非零时，DWT 模式再用 Tick 差估算周期数的上界。首尾采样有量化误差，因此把 Tick 差放宽一拍。仅当 `SystemCoreClock` 非零且 `(Δtick + 1) × SystemCoreClock < 2³² × RTOS_CONFIG_TICK_RATE_HZ` 时才接受该窗口。系统快照还检查空闲增量不超过窗口总量。条件不满足时 CPU 有效位清零，下一次 `get_system` 仍从本次采样重新起算。Tick 时基不做 DWT 上界检查。该估计依赖稳定时钟和连续推进的 Tick，不能识别长时间挂起、丢 Tick、时钟切换或跨完整 Tick 周期的采样。
 
 `rtos_perf_cycles_to_us` 按 `floor(计数差 × 1000000 / 时基频率)` 换算。整 MHz 的 DWT
 时基约去比例因子，保留 32 位除法。非整 MHz 或低于 1 MHz 的主频用 64 位中间值；Tick
@@ -2779,7 +2974,7 @@ run_time_us同样有限回绕；长期监控需在采样间隔受控时积累短
 ## 12.4 查询窗口与调用顺序
 
 get_system填系统快照、更新快速缓存，然后推进全局窗口及所有已登记任务的
-perf_window_run_base。两个无协调观察者调用它会互相缩短区间。get_task/get_all_tasks
+perf_window_run_base。两个无协调观察者调用它会互相缩短区间。get_task 和两种批量接口
 读取任务在当前窗口的用量，并保留该窗口。开启热统计后，reset和get_system都把窗口
 分界处之前的当前任务运行周期计入基准，以免切出时把这部分周期计入下一个窗口。
 
@@ -2806,10 +3001,9 @@ rtos_status_t ai_example_observe(rtos_perf_system_t *system, rtos_perf_memory_t 
 }
 ```
 
-get_all_tasks整个遍历持临界区，保护登记表重排及任务删除/回收，可能在此期间扫描所有
-被输出任务的栈。成本随数量与栈长增长，不宜高频无节制全量查询。完整查询主要用syscall
-优先级断言约束上下文，不普遍运行时拒绝所有ISR；应用观察放普通任务，不能因未返回ISR错误
-就推断任意高IRQ都能使用。快速只读接口虽不修改窗口，但值会陈旧。
+单任务与批量查询分两步执行。先在临界区内读出 TCB 和必要的栈数据，再退出临界区，用已复制的计数换算每项 CPU 比例和运行微秒数。后一步不再解引用任务，即使被监控任务在换算期间删除也不会访问其已回收存储。输出行临时保存原始增量，调用完成之前不得发布给其他读者。应用从普通任务发起这些查询，避免在 ISR 中做批量观察。
+
+两种批量调用都在一次临界区内取得整批数据，共用一个计时点。`rtos_perf_get_all_tasks` 还会测量各栈用量，保护区覆盖整个扫描，防止扫描期间任务被删除。日常监控优先用 `rtos_perf_get_all_tasks_basic`，只复制栈总字节数，已用和空闲填 0，`RTOS_PERF_VALID_STACK` 清零。这样访问成本只随输出行数增长。完整批量和单任务查询设置栈有效位，其值表示已执行测量，估算方法见下一节。
 
 ## 12.5 观察容量、内存与栈水位
 
@@ -2820,12 +3014,10 @@ get_all_tasks整个遍历持临界区，保护登记表重排及任务删除/回
 `task_pool_capacity` 返回 `RTOS_CONFIG_MAX_TASKS`，`task_pool_used` 返回当前性能登记数。
 任务删除先扫描再用末项补洞，维护成本为 O(N)。内存池注册也需要扫描去重。
 
-get_all_tasks最多写max_count条，actual_count是写入数，不是系统全部任务总数。
-批量查询持一次外层临界区，直到所有已登记任务的 TCB 和栈水印均读完，
-每条仍采样自己的时钟。单条和批量共用填充逻辑；任务窗口运行量为零时直接报告零，
-无需做 64 位除法。水印扫描仍在保护区内，耗时随扫描规模增长。
+系统快照的 `RTOS_PERF_COMPLETE_TASKS` 表示采样时没有因登记表满而遗漏的存活任务。Idle 和定时器服务任务也占登记槽。槽位因删除而空出时，既有表外任务不会自动补登。该标记与池登记完整性、调用方数组容量相互独立。两种批量接口最多写 `max_count` 条，`actual_count` 给出实际写入数。若要避免截断，可按性能登记表容量为输出数组留空间。
+
 `get_task(NULL)` 选择当前任务。单任务查询先在临界区内按地址核对存活登记，再读取 TCB
-和栈。未登记或已删除的任务返回 `RTOS_ERR_PARAM`，保持输出不变。同址重建时，旧裸指针
+和栈。不在存活登记中的任务返回 `RTOS_ERR_PARAM`，保持输出不变。存活但未进入性能表的任务仍可查身份、累计量和栈。由于窗口推进时缺少这类任务的运行基准，其 CPU 百分比填 0、CPU 有效位清零，避免把累计运行量误当作窗口增量。同址重建时，旧裸指针
 仍可能命中新任务，跨任务传递句柄需由应用维护寿命。
 
 get_memory只聚合已登记pool的block_size、block_count和free_count，遗漏未登记pool、
@@ -2838,14 +3030,15 @@ get_memory只聚合已登记pool的block_size、block_count和free_count，遗�
 A5 的数据不能完全预测。关闭水印后按 TCB 保存的 `top_of_stack` 估计。查询遇到越界或
 未按栈字对齐的已保存 SP 时按栈用尽上报，运行任务的真实 PSP 随执行变化。
 
+启用 `RTOS_CONFIG_MPU_STACK_GUARD` 时，完整快照把栈底到下一个 32 字节对齐地址的间隙及其后的 32 字节只读区计入占用。扣减最多为原始空闲量，因此仍有 `stack_total_bytes = stack_used_bytes + stack_free_bytes`。基础快照不报告栈用量，不能套用这个等式。
+
 任何模式都需预留硬件异常帧、软件保存、FPU及业务调用链。水位不是MPU隔离，也不能
 替代边界检查。CPU占位零而业务不进展时，按[调试指南](ai/debugging.md)查屏蔽、等待及
 数据不变量，不从一个负载值推断根因。
 
 Idle 栈巡检依赖空闲任务获得 CPU。巡检遍历独立的活任务登记桶，包含永久阻塞、挂起及未
-获得性能登记槽的已发布任务。每桶在临界区内保存至多
-`RTOS_CONFIG_PERF_TASK_REGISTRY_SIZE` 个异常候选，离开临界区后按候选逐项诊断。任务
-创建时初始化标记和栈底填充值，巡检覆盖的是获得 CPU 后访问的快照。
+获得性能登记槽的已发布任务。每批最多保存 4 个异常候选，满批后核对游标再续扫。
+候选容量独立于性能登记表。任务创建时初始化标记和栈底填充值，巡检只覆盖被实际访问的快照。
 
 异常候选在调用钩子前还会逐项复核，回调期间暂停调度并保留硬件 IRQ；RTOS tick 同时
 暂停。钩子的非阻塞和借用存储约束见 5.8.2，不能把“临界区外”理解成可等待其他任务。
@@ -2858,7 +3051,7 @@ Idle 栈巡检依赖空闲任务获得 CPU。巡检遍历独立的活任务登�
 带入的内核机制；核心、IPC和通用内存不依赖ST头。描述符、DWC2 FIFO、ST胶水、物理接口
 具有目标相关性，必须与内核可移植性分别评估。
 
-公共[rtos_usb.h](../RTOS/Core/Inc/rtos_usb.h)按所有条件分支去重包含38项可调用符号
+公共[rtos_usb.h](../BitRTOS/Core/Inc/rtos_usb.h)按所有条件分支去重包含38项可调用符号
 （含超时内联），另有26项OSAL桥接。业务通常只需初始化和CDC/HID/MSC，不直接操作对象池、
 TCB或DCD寄存器。逐项契约见[USB入口](ai/contracts_services_usb.md#api-rtos_usb_init)。
 
@@ -2909,6 +3102,13 @@ ISR与任务共享的是缓冲和同步状态，IRQ中的复制、协议及控�
 CDC软件环满时只复制可容纳部分、累计私有rx_dropped并继续挂OUT读取，不是无损背压。
 不能因为USB底层具备NAK就断言应用环不会丢字节。产品要用序号/确认/节流和容量预算，
 信号量次数不能替代接纳字节账本。
+
+接收环的 head 和 tail 决定可读字节数。二值信号量只提示读者重新检查环。
+OUT 回调写入至少一个字节后，最多唤醒一位读者。没有等待者就保留一个通知，
+覆盖读者检查空环与进入信号量等待之间的间隙。读者复制后若仍有余量，
+在提交 tail 的同一临界区通知下一位读者。两名任务各等一个字节时，一包两字节
+即可依次满足两个调用，ISR 无需遍历等待链。读空或主动 flush 会清除未消费的通知。
+通知不分配字节所有权，任务仍须重新检查会话和环。依赖消息边界的业务应由单一读者拆帧。
 
 二次幂容量能整除 `2^32`，计数自然回绕后的无符号差仍是占用字节数，掩码仍能
 得到连续的物理位置。其他容量的读写位置始终在 `0..capacity-1`，通过环形距离计算占用，
@@ -2977,17 +3177,22 @@ CDC/HID用户任务与MSC工作任务同由内核调度，各写锁仅保护自�
 
 | 文件 | 责任边界 |
 |---|---|
-| [rtos_usb_osal.c](../RTOS/USB/rtos_usb_osal.c) | 对象池、rtos_usb包装、26OSAL、USB块池及ISR表 |
-| [rtos_usb_device.c](../RTOS/USB/rtos_usb_device.c) | 描述符、初始化、CDC/HID会话/回调、F446 FIFO |
-| [rtos_usb_msc.c](../RTOS/USB/rtos_usb_msc.c) | RAM盘、介质回调、扇区统计 |
-| [rtos_usb.h](../RTOS/Core/Inc/rtos_usb.h) | 公共API、对象类型、尺寸默认及关闭分支 |
-| [usb_config.h](../RTOS/Core/Inc/usb_config.h) | CherryUSB配置桥 |
+| [rtos_usb_osal.c](../BitRTOS/USB/rtos_usb_osal.c) | 对象池、rtos_usb包装、26OSAL、USB块池及ISR表 |
+| [rtos_usb_device.c](../BitRTOS/USB/rtos_usb_device.c) | 描述符、初始化、CDC/HID会话/回调、F446 FIFO |
+| [rtos_usb_msc.c](../BitRTOS/USB/rtos_usb_msc.c) | RAM盘、介质回调、扇区统计 |
+| [rtos_usb.h](../BitRTOS/Core/Inc/rtos_usb.h) | 公共API、对象类型、尺寸默认及关闭分支 |
+| [usb_config.h](../BitRTOS/Core/Inc/usb_config.h) | CherryUSB配置桥 |
 
 ### 13.3.1 池化资源的上界和寿命
 
 默认sem/mutex/mq/thread/timer容量8/8/4/4/8，thread槽含TCB与512word栈。create扫描
 空槽并预留，初始化失败撤销占用，不从通用heap自动扩容；增thread_count会为每个槽保留
 完整栈，即使未使用。旧句柄仍是地址，没有通用代次验证，delete/复用前先停止旧使用者。
+
+启用 USB 时，配置头在编译期拒绝小于内核最小任务栈的 USB 栈槽，防止运行时将
+请求字数抬至最小值后越过内嵌数组。关闭 USB 时，适配层、内置 CherryUSB 设备代码
+以及 F446 示例中的 USB 任务一并裁剪。仅保留 CDC 时，HID 和 MSC 类实现与各自的
+应用任务均不参与运行，USB OSAL 的通用对象池仍按配置预留。
 
 USB专用8KiB“堆”对半分64字节小块和512字节大块，默认64小块/8大块。请求0或>512
 失败，小块耗尽不借大块。取头O(1)，free检查重复归还最坏O(块数)，不是标准malloc。
@@ -3186,7 +3391,7 @@ rtos_usb_timeout_ticks(ms):
 
 ### Step 1: DCD 驱动 (仅全新 IP 需要)
 
-[usb_dc.h](../RTOS/lib/third/CherryUSB/common/usb_dc.h)约定控制器init/deinit、地址/
+[usb_dc.h](../BitRTOS/lib/third/CherryUSB/common/usb_dc.h)约定控制器init/deinit、地址/
 唤醒/速度、端点open/close/stall及异步read/write；IRQ侧向协议栈上报reset、连接/断开、
 setup及端点完成等事件。启动成功不代表传输完成，长度和完成次序须匹配栈契约。
 新驱动应覆盖短包/ZLP/STALL/reset/断开/启动失败/超长输入，不能只读使能位证明功能。
@@ -3246,6 +3451,10 @@ CDC line-coding/DTR、HID报告钩子当前可能沿EP0 ISR执行，长操作应
 `rtos_usb_cdc_init()` 成功后重复调用返回 `RTOS_ERR_ALREADY`。如果 CDC/HID 同步对象池、
 MSC 队列池或线程池耗尽，接口在控制器启动前返回 `RTOS_ERR_NO_MEM` 并回收本次资源。
 MSC 先分配队列，队列不可用时不会创建 worker。线程分配失败时归还刚申请的队列。
+在 DWC2 初始化中，控制器先屏蔽全局中断并请求软断开。内核复位、切换设备模式、
+清空 TX FIFO 和清空 RX FIFO 按顺序执行，每一步失败都立即返回该步错误。
+模式轮询最多调用十次 `usbd_dwc2_delay_ms(10U)`，次数上限独立于调度器是否启动，
+实际墙钟时间取决于板级延时。只有全部步骤通过才开启全局中断并解除软断开。
 控制器启动失败时，`usbd_deinitialize()` 停止控制器和 MSC worker，再归还队列。设备封装
 随后回收自己的同步对象并返回 `RTOS_ERR_PARAM`。释放资源或修正控制器配置后，可在启动
 线程重试。应用需要在调用时保证该总线的初始化由一个线程独占。
@@ -3294,7 +3503,7 @@ M 为注册互斥锁数，T 为活跃定时器数，B 为消息字节数，K 为
 | mutex 递归或空等待 give | O(1)，不遍历互斥注册表 | 含计数读改；最后一次释放清 owner 与交接标记 | 递归未归零，或归零且无等待者 |
 | mutex 阻塞登记 | 有序插入 O(W)及延时链插入，再执行全图继承求解 | 含入链、图求解与优先级重挂 | 锁被其他任务持有 |
 | mutex 全图继承重算 | 最多 V 轮，数组查找 O(V)，求解保守 O(V²(M+ΣW))；另含变化节点对象重挂，V≤M+1、ΣW为注册锁等待者总数 | 含全图计算、发布与调度刷新 | 阻塞 take、竞争交接、deinit、等待者离开/调优先级 |
-| mutex waiter_left | O(1) 按已标记等待节点定位锁，锁仍有拥有者时执行全图重算 | 复用超时/中止的临界区 | 互斥锁等待者因超时、挂起或删除离链 |
+| mutex waiter_left | O(1) 直接定位锁，仍有拥有者时执行全图重算。同锁同 Tick 连续超时满足第 7.5 节条件时仅在组尾重算 | 复用超时/中止的临界区 | 互斥锁等待者因超时、挂起或删除离链 |
 | mutex release_all | 注册表扫描及各命中锁的唤醒/移交；每次移交后重算全图 | 同左 | 删除持锁任务 |
 | queue 空队直传 | O(B)，正常等待者链首选择 O(1) | 含复制和唤醒 | 已有接收等待者 |
 | queue 阻塞入链 | O(W)，按有效优先级有序插入；另含延时链插入 | 含入链搜索 | 满队发送/空队接收 |
@@ -3302,14 +3511,15 @@ M 为注册互斥锁数，T 为活跃定时器数，B 为消息字节数，K 为
 | tick 处理 | 无到期时 O(1)；批量到期为 O(到期数) 加各节点回调及继承成本 | 只有实际互斥等待才更新捐赠 | 每 tick |
 | 堆 alloc / max_alloc | 最坏 O(K)。堆尾检查点可将已知不可能的申请及最大块查询缩短为 O(1) | 包含搜索、校验及分配时的合并、拆分 | 分配、预算查询 |
 | 堆 free | O(1)，最多合并紧邻的高地址空闲块 | 包含检查、合并、账目更新 | 释放 |
-| mempool alloc/free | alloc O(1)；free 最坏 O(块数)，拒绝重复释放 | free 含有界扫描 | 高(USB) |
+| mempool alloc/free | 分配 O(1)。普通归还最坏 O(块数)，索引归还 O(1) | 普通归还含空闲链扫描，索引池在保护区内更新占用位 | 固定长度缓冲借还 |
 | 定时器检查与派发 | 链首检查 O(1)，周期重插 O(T)；命令前缀至多 16 条，各条含应用成本 | 检查与读截止 tick 共用一次保护；续期及每条命令各自保护，条间 IRQ 开放；用户回调在临界区外 | 到期和控制命令，回调自身控制先处理已接纳前缀 |
-| perf 任务快照 | 单条含栈水印扫描，批量为各条成本之和 | 批量只进入一次，保护 TCB、注册表和栈存储 | 单条任务观察与批量诊断 |
+| perf 任务快照 | basic 批量 O(输出数)，完整查询另含各栈测量。单条另查存活登记，有遗漏时还可能扫描性能表 | 批量保护 TCB、注册表及按需访问的栈，比例及时间换算在保护区外 | 单条任务观察与批量诊断 |
+| 业务进度看门狗 | 每次初始化、报告或检查 O(1) | 一次局部临界区处理一个 16 字节对象，不触发回调 | 记录已完成序号并锁存超时 |
 | 活任务登记查询 / 对象 init 存活等待检查 | 前者 O(L)，最坏 O(N)；后者扫描全部登记桶 | 先比较完整地址，再读取匹配的 TCB | 通知、任务修改、单任务性能查询、对象重初始化 |
 | **rtos_task_set_priority** | 登记 O(L)、直接有效值查询 O(M)、对象重挂 O(W)；互斥锁等待者按类型标记进入全图重算 | 含登记、已持锁检查和必要的等待链重挂 | 业务改基础优先级 |
 
 位图选优先级、就绪环修改和单等待者唤醒具有 O(1) 路径。有序入链、对象重初始化守卫、
-任务登记查询、堆扫描、内存池重复释放检查和定时器重插仍与对应集合的规模有关。
+任务登记查询、堆扫描、普通内存池重复释放检查和定时器重插仍与对应集合的规模有关。
 关键任务与中断的响应预算需包含消息大小、等待者数、继承拓扑和外部 ISR 负载。
 
 **容量与复杂度不能互相替代**：当前MAX_MUTEXES真正限制注册表容量；MAX_TASKS参与perf的task_pool_capacity兼容字段和观察容量计算，不限制任务create；MAX_SEMAPHORES/MAX_QUEUES/MAX_EVENT_GROUPS未在对应内核路径形成数量限制。规模有上界也不等于所有路径恒定时延，预算见第十六章。
@@ -3353,7 +3563,7 @@ M 为注册互斥锁数，T 为活跃定时器数，B 为消息字节数，K 为
 | USB/移植 | 当前设备层通过 DWC2 胶水连接目标控制器，缓存属性和 DMA 可达性由 BSP 配置 | 配置目标的时钟、端点、描述符、缓存维护和缓冲区寿命 |
 | 异常显示 | F446 只在可读取的 Thread/PSP 帧及有效任务栈范围内报告任务栈用量 | 栈顶减帧 SP 为故障当时占用，帧 SP 减栈底为余量。排查时结合异常上下文及同一 ELF |
 
-rtos_kernel.critical_nesting不是当前端口的实际嵌套计数，真实写入点在rtos_port_crit_nest。
+临界区深度只维护于 `rtos_port_crit_nest`，最外层入口保存原屏蔽值。
 对象的有效地址、初始化状态和存储寿命分别由地址约束、状态协议和应用所有权保证。
 
 ## 15.1 跨模块状态不变量
@@ -3396,7 +3606,7 @@ rtos_kernel.critical_nesting不是当前端口的实际嵌套计数，真实写�
 已经进入就绪阶段的消息复制、令牌授予或锁移交属于已经发生的业务动作。
 关闭或复用存储的应用步骤见 [对象寿命和正常关闭](developer/engineering.md#对象寿命和正常关闭)。
 
-动态任务自删的延期回收见 `defer_free_tcb/process_pending_free`（[rtos_task.c](../RTOS/Core/Src/rtos_task.c)）。任务创建时复制名称，而定时器创建仅保存 `name` 指针（[rtos_timer.c](../RTOS/Services/rtos_timer.c) 的 `rtos_timer_create`），这两者的调用方寿命责任不同。
+动态任务自删的延期回收见 `defer_free_tcb/process_pending_free`（[rtos_task.c](../BitRTOS/Core/Src/rtos_task.c)）。任务创建时复制名称，而定时器创建仅保存 `name` 指针（[rtos_timer.c](../BitRTOS/Services/rtos_timer.c) 的 `rtos_timer_create`），这两者的调用方寿命责任不同。
 
 `is_initialized` 是对象状态标志，不是防止地址复用的完整句柄身份。当前存活任务登记可以拒绝未登记 TCB，以及发现仍挂在对象上的等待者；它不能让一个已释放指针永久安全。如果同一地址被新对象重新使用，旧句柄不能继续作为新对象的授权句柄。
 
@@ -3410,6 +3620,12 @@ sem、queue、event 的 `init` 允许首次传入未清零存储；有存活等�
 源码依据：`rtos_internal_object_has_waiters`（`Core/Src/rtos_task.c`）与 `IPC/` 下的 `rtos_sem_init`、`rtos_queue_init`、`rtos_event_init`、`rtos_mutex_init`。
 
 ## 16.4 配置实效与资源预算
+
+`RTOS_CONFIG_PROFILE` 提供五套起始值，具体配置可通过受 `#ifndef` 保护的宏覆盖。
+DEMO 保留完整演示，SMALL 默认 2 KiB 通用堆、关闭 USB、性能监视和定时器自动初始化，
+CONTROL 关闭 USB，CDC 只启用 CDC 类，TRACE 启用热路径统计。其余档位的默认堆是
+32 KiB。所有档位默认关闭 MPU 栈保护和空闲 Tick 合并。不得把不同配置编译出的对象混链接。
+等待节点按对齐重排，删除了未参与记账的 TCB 运行计数及内核临界区深度副本，旧二进制需重编。
 
 影响布局的配置由所有相关翻译单元共享。逐项默认值和覆盖方法见 [核心配置速查](developer/kernel.md#核心配置速查)和 [USB 构建与资源](developer/usb.md)。
 下表说明配置或存储实际限制了什么。
@@ -3428,12 +3644,12 @@ sem、queue、event 的 `init` 允许首次传入未清零存储；有存活等�
 
 `USE_PREEMPTION` 与 `USE_TIME_SLICING` 可在所有翻译单元用一致的 `-D` 覆盖。合作模式下，新建任务、ISR唤醒、超时唤醒和调度恢复仍可改变就绪集合。正在运行的应用任务要到下一个主动调度点才交出CPU；idle例外，以保证仅剩空闲任务时到期或外设唤醒能继续运行。
 
-栈预算统一用字数，Cortex-M4 目标一字为 4 字节。推荐同时列出 `stack_words` 与 `stack_bytes`；API 的 96 字最低检查只是初始化帧和基本 FPU 切换余量，不是应用调用链安全保证。水印反映已写入路径的历史使用量，必须结合深调用链、ISR 嵌套和异常帧预留空间。
+栈预算统一用字数，Cortex-M4 目标一字为 4 字节。推荐同时列出 `stack_words` 与 `stack_bytes`。创建下限见 2.2，应用还需预算最深调用链、ISR 嵌套和异常帧余量。水印反映已写入路径的历史使用量。
 
 动态分配请求的典型块消耗为 `max(16, align8(payload)+8)`；不足以形成有效剩余块时会整块分配。一个动态任务有 TCB 和栈两次独立请求，应同时预算对齐、两个块头及碎片。`heap_get_free` 是各空闲 payload 的总和，`heap_get_max_alloc` 是单个最大连续 payload 上界，两者不同；查询也不为紧随其后的分配保留内存。
 
 固定池storage至少容纳`block_count`个舍入后的块，基址和块长都满足空闲节点的对齐要求。
-固定池分配O(1)，释放为防重复释放扫描当前空闲链，最坏O(block_count)。USB的64/512字节
+固定池分配 O(1)。普通池释放最坏 O(block_count)，索引池用每 32 块一个 32 位字换取 O(1) 释放。USB 的 64/512 字节
 双档池由调用方选择，F446上的通用`rtos_mempool_init`会把33字节舍入到36字节。pool在
 alloc/free前必须已初始化；仍有在用块时不得重新init，因为初始化会重建全部空闲链。
 
@@ -3611,6 +3827,16 @@ wait_hint返回完整事件快照，必须判断RESULT_READY位；仅OPERATION_F
 发送任务串行处理输出，并根据 API 实际返回的字节数及会话状态推进业务。关停时先停止
 外设输入，处理在途请求，归还所有槽，再结束依赖这些存储的任务。
 
+F446 示例的 [newlib 输出适配](../Core/Src/main.c) 由 `_write` 调用阻塞式 USART2 HAL。
+空写返回 0。非空写要求缓冲有效，单次长度为 1 到 65535 字节。只有 `HAL_OK` 才返回
+请求长度。参数非法、外设忙、超时及其他发送错误分别设置 `EINVAL`、`EBUSY`、
+`ETIMEDOUT`、`EIO` 并返回 −1。超时前可能已经发出部分字节，适配层不重放整段数据。
+HAL 成功仅表示本地发送完成，端到端交付仍需上层协议确认。
+
+该路径没有提供任务间串行化，也没有为每个任务隔离 `errno`。多生产者应把日志投递给
+单一发送任务。HAL 的超时依赖时基推进，避免在 ISR、禁止节拍的临界区或故障处理器中
+依赖这条阻塞路径。
+
 ## 16.6 运行状态与错误处理
 
 定位运行状态时，应在合法的观察上下文中读取一致快照，并明确对象及任务存储的寿命。
@@ -3624,6 +3850,7 @@ wait_hint返回完整事件快照，必须判断RESULT_READY位；仅OPERATION_F
 | timer 停止后仍有访问 | 命令接受与回调完成两个时刻、generation 和借用存储 |
 | 栈或异常返回出错 | MSP/PSP、EXC_RETURN、基本/扩展现场布局及任务栈边界 |
 | 性能统计缺项或数值异常 | 配置开关、观察表容量、DWT 采样跨度和查询窗口 |
+| 任务仍在执行但业务停止提交 | 逐链核对完成序号和进度看门狗，检查外设中断、输入源与时基是否仍在推进 |
 
 任务、IPC 和 USB 的返回值按各接口契约处理。观察计数只反映读取瞬间，应用不能据此
 预先取得队列空位、信号量令牌或缓冲所有权。
@@ -3640,8 +3867,8 @@ HAL 时基及 stdio 的依赖。
 自删延期回收，`rtos_sched.c` 管理就绪环和延时链。
 USB 的 OSAL、设备会话和 MSC 存储后端分别维护自己的状态。
 
-应用声明在 `RTOS/Core/Inc/`，内部协作协议在 `RTOS/Core/Private/`。
-当前 GCC Cortex-M4F/M7F 端口与任务栈布局、编译器 ABI 和异常入口配合。SVC 与 PendSV 可从向量直接进入端口，或经裸函数尾跳保持异常入口现场。
+应用声明在 `BitRTOS/Core/Inc/`，内部协作协议在 `BitRTOS/Core/Private/`。
+[选定的 GCC Cortex-M 端口](../BitRTOS/Port/README.md) 必须与任务栈布局、编译器 ABI 和向量表配合。PendSV 与主线核的 SVC 应直接映射，或经裸函数尾跳保留异常现场。
 BSP 负责时钟、NVIC 分组和优先级、FPU、MSP、异常向量和目标内存属性。
 文件清单、包含路径与启动步骤见 [平台集成](developer/integration.md)。
 
@@ -3889,3 +4116,87 @@ rtos_status_t ai_example_handbook_control_worker(rtos_tcb_t *worker, rtos_prio_t
 
 关停要等待任务切出、等待节点撤回和定时器引用结束。内核维护这些状态边界，外设事务、队列载荷和业务完成状态由各自的拥有者管理。
 应用侧操作顺序集中在 [对象寿命和正常关闭](developer/engineering.md#对象寿命和正常关闭)和 [采样实战](developer/workflow.md)。
+
+---
+
+# 第十七章 业务进度看门狗
+
+## 17.1 进度证据与对象状态
+
+设一条业务链按“采样完成 → 计算 → 输出提交”运行。若采样中断失去响应，调度器仍可能正常
+切换，通信任务仍能应答。仅观察系统 Tick 或调度次数无法发现这条链的停滞。
+[业务进度看门狗](../BitRTOS/Services/rtos_watchdog.c) 让应用选择能代表完成的事实。
+每成功提交一帧才增加一次序号。重复读取尚未更新的结果不能推迟故障截止时间。
+
+每条需要独立监测的链持有一个 [rtos_watchdog_t](../BitRTOS/Core/Inc/rtos_watchdog.h)。
+它无需全局登记，不创建后台任务，不分配堆内存。每次 API 只处理一个对象，
+通过一次端口局部临界区序列化状态更新。任务及合法系统调用中断均可调用。
+
+| 32 位字段 | 更新条件 | 作用 |
+|---|---|---|
+| `last_progress` | 初始化或按时接受新序号 | 确定无进度时长的起点 |
+| `last_observation` | 收到时间有效的采样，即使序号重复 | 拒绝倒序时间，区别采样与实际进度 |
+| `last_sequence` | 初始化或按时接受新序号 | 拒绝重复帧、旧帧及半圈歧义 |
+| `timeout_and_latch` | 初始化设定低 31 位的时限，到期时置最高位 | 16 字节对象中保留超时状态，禁止迟报自动清错 |
+
+例如进度时刻为 100，观察者已经在 125 检查过，随后才收到一个时间戳为 120 的报告。
+若只保存进度时刻，内核会把这次迟报当成有效样本。单独保存观察时刻后，可以拒绝迟报，
+同时避免让每次正常的监控轮询都刷新截止时间。
+
+## 17.2 时基回绕与超时锁存
+
+`rtos_watchdog_init` 接收调用方存储、当前单调时刻、时限及起始序号。
+时限在 1 到 `INT32_MAX` 之间，单位与输入时间一致。参数错误保留原对象。
+成功初始化会清除旧锁存，必须由生命周期管理者在启动或明确恢复时执行。
+
+`rtos_watchdog_check` 和 `rtos_watchdog_progress` 共用到期判定，所有距离按 32 位模减法计算。
+
+1. 已锁存时返回 `RTOS_ERR_TIMEOUT`。上次时限为零或距上次有效时间样本超过
+   `INT32_MAX` 时返回 `RTOS_ERR_PARAM`。这也会拒绝恰好半圈的时间差。
+2. 更新观察时刻。距上次进度达到时限时立即锁存，并返回 `RTOS_ERR_TIMEOUT`。
+   即便这次报告的序号更新，迟报也不能取消故障。
+3. 未到期时，单纯检查返回 `RTOS_OK`。报告进度还要核对序号增量。增量为零时返回
+   `RTOS_ERR_ALREADY`，增量超过 `INT32_MAX` 时返回 `RTOS_ERR_PARAM`。
+   只有剩余的正向增量才能刷新序号和进度时刻。`UINT32_MAX` 到 0 视为前进一步。
+
+前一份有效样本若尚未超时，距上次进度至多为 `INT32_MAX - 1`。只要下一次有效采样
+间隔不超过 `INT32_MAX`，两段真实距离之和仍小于一整圈。因此第 2 步能识别一次已超过
+半圈的累计停滞，无需 64 位扩展。若时间源停走、间隔跨整圈或多个生产者无序更新序号，
+仅凭两个 32 位值无法还原实际顺序。应用需提供一致读数，并限制相邻有效进度的真实增量。
+
+## 17.3 监控线程与恢复边界
+
+下面用周期监控线程读取已完成帧数。首次启动传入 `initialize=true`，平时传入 `false`。
+当帧号保持不变时，重复报告不会延长原来的 50 ms 时限。监控线程也可只调用
+`rtos_watchdog_check`，由生产者直接在完成点报告进度。两种方式都需要周期检查，
+否则停止报告本身不会触发代码执行。
+
+<!-- example-function: ai_example_watchdog_sample -->
+
+```c
+rtos_status_t ai_example_watchdog_sample(rtos_watchdog_t *watchdog, uint32_t now,
+                                         uint32_t completed, bool initialize)
+{
+    if (initialize) {
+        return rtos_watchdog_init(watchdog, now, 50U, completed);
+    }
+
+    /* The worker increments completed after the full transaction commits. */
+    const rtos_status_t status = rtos_watchdog_progress(watchdog, now, completed);
+
+    if (status == RTOS_ERR_ALREADY) {
+        /* A duplicate sample is acceptable until the deadline. */
+        return rtos_watchdog_check(watchdog, now);
+    }
+
+    return status;
+}
+```
+
+若采样周期为 5 ms，检测延迟还要加上监控任务的调度抖动。采用监控线程代理报告时，
+记录的是监控者看到新帧的时刻，严格控制事务完成期限时应由生产者直接报告。
+多个通道必须独立检查，以免某个健康通道掩盖其他通道停滞。监控线程本身可能失去调度，
+因此需要独立硬件看门狗的产品仍应保留硬件兜底。
+
+发生超时后先保存故障现场，再按应用协议停止旧生产者和观察者，处理未提交缓冲与外设事务，
+完成恢复后重新初始化。接口约束见 [业务进度契约](ai/contracts_services_usb.md#api-rtos_watchdog_init)。

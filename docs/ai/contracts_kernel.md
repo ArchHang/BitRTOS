@@ -6,6 +6,10 @@
 
 ## 检索与共用前提
 
+移植符号的实现链接以 F446 兼容入口为索引。其他芯片请先查 [端口表](../../BitRTOS/Port/README.md)，
+再查 [公共实现](../../BitRTOS/Port/GCC/common/cortex_m.inc) 和对应的
+[基线](../../BitRTOS/Port/GCC/common/baseline_context.inc) 或 [主线](../../BitRTOS/Port/GCC/common/mainline_context.inc) 汇编。
+
 - 搜索完整符号名，或使用稳定锚点`#api-符号名`；机器导航见[metadata_kernel.json](metadata_kernel.json)。
 - `application`为应用入口，`weak_hook`为可覆盖钩子；`internal_export`/`port_internal`仅内核协议，
   `exception_entry`仅异常；`inline_port`/`port_lowlevel`要求端口协议；`hil_only`仅指定夹具。
@@ -25,7 +29,7 @@
 <a id="api-rtos_get_version"></a>
 ### `rtos_get_version`
 
-类别：`application`。声明：[rtos.h](../../RTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`application`。声明：[rtos.h](../../BitRTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 const char *rtos_get_version(void);
@@ -40,7 +44,7 @@ const char *rtos_get_version(void);
 <a id="api-rtos_init"></a>
 ### `rtos_init`
 
-类别：`application`。声明：[rtos.h](../../RTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`application`。声明：[rtos.h](../../BitRTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 rtos_status_t rtos_init(void);
@@ -56,7 +60,7 @@ rtos_status_t rtos_init(void);
 <a id="api-rtos_start"></a>
 ### `rtos_start`
 
-类别：`application`。声明：[rtos.h](../../RTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`application`。声明：[rtos.h](../../BitRTOS/Core/Inc/rtos.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 rtos_status_t rtos_start(void);
@@ -64,16 +68,17 @@ rtos_status_t rtos_start(void);
 
 - 参数：无参数；已init成功、ready集合和BSP异常配置有效。
 - 上下文：启动Thread。
-- 行为/阻塞：调用sched_start，经SVC进入首个任务；成功不再返回。
+- 行为/阻塞：在特权 Thread 的 MSP 上调用 sched_start。主线通过 SVC 进入首任务，基线直接启动。成功不再返回。
 - 返回/失败：ISR 返回 `RTOS_ERR_ISR`，状态非 NOT_STARTED 返回 `RTOS_ERR_ALREADY`，
   缺少首任务返回 `RTOS_ERR_SCHED`。无效时钟周期返回 `RTOS_ERR_PARAM`，修正
-  `SystemCoreClock` 或 Tick 配置后可重试。成功不再返回。
+  `SystemCoreClock` 或 Tick 配置后可重试。开启栈保护但 MPU 不可用时返回
+  `RTOS_ERR_PARAM`，与已有 MPU 区域冲突时返回 `RTOS_ERR_BUSY`。优先级或硬件浮点许可不符返回 `RTOS_ERR_PARAM`。临界区未退出、主线 FAULTMASK 或 M33 PSPLIM 非零等冲突返回 `RTOS_ERR_BUSY`。
 - 寿命/所有权：成功后使用任务各自PSP，不再继续普通启动调用流程。
 
 <a id="api-rtos_task_create"></a>
 ### `rtos_task_create`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out,
@@ -84,17 +89,18 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out,
     const char *name);
 ```
 
-- 参数：tcb_out：非NULL可写指针输出；stack_size：32位栈字数，至少96；entry：非NULL入口；arg：可NULL借用参数；priority：0..MAX_PRIORITIES-1；name：可NULL，否则调用期间稳定的NUL结尾字符串。
+- 参数：tcb_out 为非 NULL 可写输出。stack_size 以 32 位栈字计，默认至少 96，开启 MPU 栈保护时至少 112。entry 是非 NULL 入口。arg 可空，按借用处理。priority 为 0 到 MAX_PRIORITIES-1。name 可空，否则须为调用期间稳定的 NUL 结尾字符串。
 - 上下文：Thread，启动前或运行中；ISR明确拒绝。
 - 行为/阻塞：从堆分别分配 TCB 和栈，构造并登记为 READY。每次分配失败时，尝试回收已切出的动态自删任务；有回收才重试该次分配一次。回收以进入时的待回收数量为本轮上限，每次只摘一个任务，并在同一临界区释放其栈和 TCB；项间不额外持有保护，无外层屏蔽且调度运行时可被抢占。抢占配置下，更高优先级任务可能在 API 返回前运行。该调用不登记等待。
-- 返回/失败：ISR、NULL、PARAM（优先级非法、栈少于96字或超过配置堆扣除TCB裸大小后的上界）、NO_MEM（实际堆分配失败）、ALREADY（地址已保留）、OK。分配失败时回收本次已分配空间，保留原tcb_out。
+- 返回/失败：ISR、NULL、PARAM（优先级非法、栈低于配置对应下限或超过配置堆扣除TCB裸大小后的上界）、NO_MEM（实际堆分配失败）、ALREADY（地址已保留）、BUSY（同一任务重入创建）、OK。分配失败时回收本次已分配空间，保留原tcb_out。
+- 从第一笔分配前起，创建者可被抢占或挂起。内核拒绝在创建者完成发布或回滚之前删除它。若创建者被挂起，管理任务必须恢复它，才能完成构造。
 - 寿命/所有权：成功后TCB/栈归任务生命周期；arg内容不复制，name截断复制；删除后不得使用句柄。
 - 边界：分配失败后的回收耗时随待回收批次增长；预检最大块只反映查询时刻。`USE_STATIC_ALLOCATION=1` 时仍从堆创建，`MAX_TASKS` 不限制可创建任务数。
 
 <a id="api-rtos_task_create_static"></a>
 ### `rtos_task_create_static`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb,
@@ -106,17 +112,18 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb,
     const char *name);
 ```
 
-- 参数：tcb：自然对齐控制块；stack_buf：调用方栈；stack_size：栈字数96..0x7fffffff/sizeof(rtos_stack_t)；entry非NULL；arg可NULL；priority合法；name可NULL否则有效字符串。
+- 参数：tcb 为自然对齐控制块。stack_buf 为调用方栈。stack_size 以栈字计，默认至少 96，开启 MPU 栈保护时至少 112，上限为 0x7fffffff/sizeof(rtos_stack_t)。entry 非 NULL，arg 可空，priority 合法，name 可空否则须为有效字符串。
 - 上下文：仅Thread。
 - 行为/阻塞：在同一临界区保留TCB与栈范围，初始化后加入READY；无heap分配，抢占模式下可能立即调度。
-- 返回/失败：ISR、NULL、PARAM(自然对齐、栈长、优先级、地址范围越界或与自身／另一存活任务重叠)、ALREADY(同一TCB构造中或存活)、OK。参数或登记检查失败时保留原存储。
+- 返回/失败：ISR、NULL、PARAM(自然对齐、栈长、优先级、地址范围越界或与自身／另一存活任务重叠)、ALREADY(同一TCB构造中或存活)、BUSY(同一任务重入创建)、OK。参数或登记检查失败时保留原存储。
+- 内核从预留存储之前到发布或失败清理完成为止保护创建者。其他任务仍可抢占创建者，但此时调用 `rtos_task_delete` 删除创建者会返回 `RTOS_ERR_BUSY`。
 - 寿命/所有权：调用方保证完整TCB/栈真实容量、互不重叠、栈8字节对齐；存储保持到任务实际切出和所有内核引用结束。
 - 边界：实现仅检查stack_buf对齐到_Alignof(rtos_stack_t)，不能声称4字节对齐一定被拒绝；port会向下8字节对齐栈顶。
 
 <a id="api-rtos_task_delete"></a>
 ### `rtos_task_delete`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_delete(rtos_tcb_t *tcb);
@@ -125,14 +132,44 @@ rtos_status_t rtos_task_delete(rtos_tcb_t *tcb);
 - 参数：tcb：存活任务；NULL或显式current均为自删除。
 - 上下文：仅Thread；ISR始终ISR。自删除还要求当前允许切出。
 - 行为/阻塞：摘调度/等待链，撤销继承，移交所持mutex，失效next并注销登记；可调度，无等待完成协议。
-- 返回/失败：ISR、NULL(无当前)、PARAM(未登记/已删/idle)、SCHED(自删不能切出)、OK。自删正常切走，不能依赖之后继续业务。
+- 返回/失败：ISR、NULL(无当前)、PARAM(未登记/已删/idle)、BUSY(目标正在创建任务，保留目标状态)、SCHED(自删不能切出)、OK。自删正常切走，不能依赖之后继续业务。
 - 寿命/所有权：其他动态任务立即释放 TCB 和栈；动态自删在切出后由 Idle 或低内存下的动态任务创建回收。延期回收的摘链与该项两块存储释放在同一临界区完成，链首仍为 current 时不回收；不会把整批存储藏到已脱链的私有列表。静态任务存储由调用方持有，静态自删后须等待实际切出才可重用。
 - 边界：不自动释放普通heap块、外设和业务缓冲。地址句柄无跨同址重建的通用代次保护。
+
+<a id="api-rtos_task_get_id"></a>
+### `rtos_task_get_id`
+
+类别 `application`。声明见 [rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)，实现见 [rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
+
+```c
+rtos_status_t rtos_task_get_id(const rtos_tcb_t *task, uint32_t *id_out);
+```
+
+- 参数为已发布的任务地址 `task` 和可写的独立输出 `id_out`。两者均不可为空。
+- 上下文限 Thread。启动阶段或任务运行中均可查询，不阻塞。
+- 行为是在临界区内检查登记并复制编号。构造中或已注销的地址返回 `RTOS_ERR_PARAM`，空指针返回 `RTOS_ERR_NULL`，ISR 返回 `RTOS_ERR_ISR`。只有 `RTOS_OK` 写回输出。
+- 任务在查询期间须保持有效，返回编号不延长任务寿命。若需要确认静态任务退出，应在允许目标退出前记录编号。
+- 编号按 32 位无符号计数回绕。不要跨复位或跨一整圈编号分配依赖其唯一性。
+
+<a id="api-rtos_task_check_exit"></a>
+### `rtos_task_check_exit`
+
+类别 `application`。声明见 [rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)，实现见 [rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
+
+```c
+rtos_status_t rtos_task_check_exit(const rtos_tcb_t *task, uint32_t task_id);
+```
+
+- 参数为已成功创建且存储仍有效的静态任务 `task`，以及在该代任务存活时读取的 `task_id`。
+- 限 Thread，不阻塞。不得在删除钩子中调用。以临界区内的瞬时结果为准。
+- 同代任务已标记删除、离开存活登记且既非当前任务也非切换候选时返回 `RTOS_OK`。其余同代状态返回 `RTOS_ERR_BUSY`。其他代次或有效动态任务返回 `RTOS_ERR_PARAM`，空指针返回 `RTOS_ERR_NULL`，ISR 返回 `RTOS_ERR_ISR`。
+- 调用者必须持有静态 TCB 和栈，全程串行管理重建、查询与复用。禁止传入已释放的动态地址。该接口不会回收外设、载荷或应用的其他引用。
+- 管理任务应发出协作退出请求，等待时让出运行机会并设置截止时间。超时保留原存储并记录异常，不能凭超时或同址新任务的存在重用栈。编号回绕限制同 `rtos_task_get_id`。
 
 <a id="api-rtos_task_yield"></a>
 ### `rtos_task_yield`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 void rtos_task_yield(void);
@@ -148,7 +185,7 @@ void rtos_task_yield(void);
 <a id="api-rtos_task_delay"></a>
 ### `rtos_task_delay`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 void rtos_task_delay(rtos_tick_t ticks);
@@ -164,7 +201,7 @@ void rtos_task_delay(rtos_tick_t ticks);
 <a id="api-rtos_task_delay_until"></a>
 ### `rtos_task_delay_until`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 void rtos_task_delay_until(rtos_tick_t *last_wake_tick, rtos_tick_t period);
@@ -172,15 +209,15 @@ void rtos_task_delay_until(rtos_tick_t *last_wake_tick, rtos_tick_t period);
 
 - 参数：last_wake_tick：独占可写周期基准，首次用当前tick初始化；period：非0 tick周期，有限值应在1..0x7fffffff。
 - 上下文：运行Thread；NULL/period=0、ISR、不可阻塞时直接返回，后两者不更新基准。
-- 行为/阻塞：计算已过时间；基准按周期推进，落后时跳过错过的周期对齐到下一未来点，再等待剩余时间。
-- 返回/失败：void；无独立范围错误码；允许路径会先改*last_wake_tick再阻塞。
+- 行为/阻塞：基准按周期推进，落后时跳过错过的周期对齐到下一未来点，再等待剩余时间。若上次等待因挂起和恢复提前返回，基准仍在未来，则沿用该基准。例如 100 时计划等待到 110，在 103 恢复并再次调用，仍等待 110。相邻调用的间隔须小于半圈，超过时先重新读取当前 Tick 建立基准。
+- 返回 void，无独立范围错误码。允许等待时先确定计划基准再阻塞，提前恢复且目标仍在未来时保持基准不变。
 - 寿命/所有权：每个周期任务保有自己的基准变量，不允许他人并发改写。
 - 边界：实际是双参数周期接口，不能根据旧@param注释误当成单个绝对tick接口；不保证到期即获得CPU。
 
 <a id="api-rtos_task_get_current"></a>
 ### `rtos_task_get_current`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_tcb_t *rtos_task_get_current(void);
@@ -197,7 +234,7 @@ rtos_tcb_t *rtos_task_get_current(void);
 <a id="api-rtos_task_get_priority"></a>
 ### `rtos_task_get_priority`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb);
@@ -213,7 +250,7 @@ rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb);
 <a id="api-rtos_task_set_priority"></a>
 ### `rtos_task_set_priority`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio);
@@ -229,7 +266,7 @@ rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio);
 <a id="api-rtos_task_suspend"></a>
 ### `rtos_task_suspend`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb);
@@ -245,7 +282,7 @@ rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb);
 <a id="api-rtos_task_resume"></a>
 ### `rtos_task_resume`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_resume(rtos_tcb_t *tcb);
@@ -261,7 +298,7 @@ rtos_status_t rtos_task_resume(rtos_tcb_t *tcb);
 <a id="api-rtos_task_notify"></a>
 ### `rtos_task_notify`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type_t type);
@@ -277,7 +314,7 @@ rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type
 <a id="api-rtos_task_notify_wait"></a>
 ### `rtos_task_notify_wait`
 
-类别：`application`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`application`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value);
@@ -293,7 +330,7 @@ rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value);
 <a id="api-rtos_idle_hook"></a>
 ### `rtos_idle_hook`
 
-类别：`weak_hook`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`weak_hook`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 void rtos_idle_hook(void);
@@ -301,7 +338,7 @@ void rtos_idle_hook(void);
 
 - 参数：无参数。
 - 上下文：USE_IDLE_HOOK=1时由idle在临界区外Thread调用。
-- 行为/阻塞：默认弱定义WFI，应用可同名强定义覆盖。
+- 行为/阻塞：默认弱定义 WFI。开启 RTOS_CONFIG_TICKLESS_IDLE 后由默认钩子尝试合并空闲 Tick。应用强定义覆盖时替代全部默认逻辑。
 - 返回/失败：void；默认等中断，不是RTOS对象阻塞。
 - 寿命/所有权：覆盖应快速返回，避免长期阻塞idle并延迟延期回收。
 - 边界：idle不得被删除或挂起；USE_IDLE_HOOK=0时不调用，弱符号仍存在。
@@ -309,7 +346,7 @@ void rtos_idle_hook(void);
 <a id="api-rtos_idle_task"></a>
 ### `rtos_idle_task`
 
-类别：`internal_export`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../RTOS/Core/Src/rtos_task.c)。
+类别：`internal_export`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)。
 
 ```c
 void rtos_idle_task(void *arg);
@@ -317,7 +354,7 @@ void rtos_idle_task(void *arg);
 
 - 参数：arg：忽略，内核传NULL。
 - 上下文：只供内核静态idle入口，应用禁止直接调用/创建副本。
-- 行为/阻塞：循环处理自删延期回收、idle计数、WFI/idle_hook和每256轮栈巡检。回收逐项在同一临界区摘链并归还两块存储，项间退出该保护；栈巡检先收集候选，再逐项复核并按下述栈钩子契约回调。
+- 行为/阻塞：循环处理自删延期回收、idle计数、WFI/idle_hook和每256轮栈巡检。回收逐项在同一临界区摘链并归还两块存储，项间退出该保护。栈巡检按桶每批收集至多 4 个候选地址和编号，在回调前复核登记、编号及栈状态。满批后从末项继续扫描，如末项已失效则留待下一轮从桶首再查。候选数组大小不依赖性能登记容量。
 - 返回/失败：正常不返回，栈钩子默认停机。
 - 寿命/所有权：idleTCB/栈归内核静态存储。
 - 边界：巡检不是每次切换；PERF关闭时只扫ready/delay，不能完整覆盖永久BLOCKED/SUSPENDED。
@@ -325,7 +362,7 @@ void rtos_idle_task(void *arg);
 <a id="api-rtos_stack_overflow_hook"></a>
 ### `rtos_stack_overflow_hook`
 
-类别：`weak_hook`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`weak_hook`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 void rtos_stack_overflow_hook(rtos_tcb_t *tcb);
@@ -341,7 +378,7 @@ void rtos_stack_overflow_hook(rtos_tcb_t *tcb);
 <a id="api-rtos_task_delete_hook"></a>
 ### `rtos_task_delete_hook`
 
-类别：`weak_hook`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`weak_hook`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 void rtos_task_delete_hook(rtos_tcb_t *tcb);
@@ -357,7 +394,7 @@ void rtos_task_delete_hook(rtos_tcb_t *tcb);
 <a id="api-rtos_assert_fail"></a>
 ### `rtos_assert_fail`
 
-类别：`weak_hook`。声明：[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../RTOS/Core/Src/rtos_kernel.c)。
+类别：`weak_hook`。声明：[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)；实现：[rtos_kernel.c](../../BitRTOS/Core/Src/rtos_kernel.c)。
 
 ```c
 void rtos_assert_fail(const char *cond, const char *file, int line);
@@ -375,7 +412,7 @@ void rtos_assert_fail(const char *cond, const char *file, int line);
 <a id="api-rtos_sched_init"></a>
 ### `rtos_sched_init`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 rtos_status_t rtos_sched_init(void);
@@ -391,7 +428,7 @@ rtos_status_t rtos_sched_init(void);
 <a id="api-rtos_sched_start"></a>
 ### `rtos_sched_start`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 rtos_status_t rtos_sched_start(void);
@@ -399,17 +436,18 @@ rtos_status_t rtos_sched_start(void);
 
 - 参数：无参数，初始化与异常/时钟配置正确。
 - 上下文：仅启动Thread；ISR明确拒绝。
-- 行为/阻塞：临时加强 BASEPRI，选择首任务，校验并配置 FPU/SysTick，发布当前任务与
-  RUNNING 状态，经 SVC 进入首任务。
-- 返回/失败：ISR、ALREADY（非 NOT_STARTED）、SCHED（缺少首任务）或 PARAM（时钟
-  周期无效）。失败时保留调度状态及原 BASEPRI，时钟校验失败时端口状态也保持原值。
+- 行为/阻塞：端口保护启动窗口，选择首任务，校验并配置可选 FPU 和 SysTick，发布当前任务与
+  RUNNING 状态后转交首任务入口。
+- 返回/失败：ISR、ALREADY（非 NOT_STARTED）、SCHED（缺少首任务）或 PARAM（优先级、浮点许可或时钟
+  周期无效）。可选 MPU 保护开启时，缺少区域返回 PARAM，已有配置返回 BUSY。
+  启动上下文冲突返回 BUSY。失败时保留原调度状态与入口屏蔽值。
 - 寿命/所有权：当前任务与栈必须有效，不能重复启动第二个内核。
-- 边界：即使普通临界区USE_BASEPRI=0，启动仍用BASEPRI保护PSP安装。
+- 边界：主线即使普通临界区使用 PRIMASK，启动仍用 BASEPRI。基线只用 PRIMASK。
 
 <a id="api-rtos_sched_schedule"></a>
 ### `rtos_sched_schedule`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_schedule(void);
@@ -425,7 +463,7 @@ void rtos_sched_schedule(void);
 <a id="api-rtos_sched_add_ready"></a>
 ### `rtos_sched_add_ready`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_add_ready(rtos_tcb_t *tcb);
@@ -441,7 +479,7 @@ void rtos_sched_add_ready(rtos_tcb_t *tcb);
 <a id="api-rtos_sched_remove_ready"></a>
 ### `rtos_sched_remove_ready`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_remove_ready(rtos_tcb_t *tcb);
@@ -457,7 +495,7 @@ void rtos_sched_remove_ready(rtos_tcb_t *tcb);
 <a id="api-rtos_sched_block"></a>
 ### `rtos_sched_block`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_block(rtos_tcb_t *tcb, rtos_tick_t ticks);
@@ -473,7 +511,7 @@ void rtos_sched_block(rtos_tcb_t *tcb, rtos_tick_t ticks);
 <a id="api-rtos_sched_unblock"></a>
 ### `rtos_sched_unblock`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_unblock(rtos_tcb_t *tcb);
@@ -489,7 +527,7 @@ void rtos_sched_unblock(rtos_tcb_t *tcb);
 <a id="api-rtos_sched_remove_delayed"></a>
 ### `rtos_sched_remove_delayed`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_remove_delayed(rtos_tcb_t *tcb);
@@ -505,7 +543,7 @@ void rtos_sched_remove_delayed(rtos_tcb_t *tcb);
 <a id="api-rtos_sched_tick"></a>
 ### `rtos_sched_tick`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_tick(void);
@@ -521,7 +559,7 @@ void rtos_sched_tick(void);
 <a id="api-rtos_sched_suspend"></a>
 ### `rtos_sched_suspend`
 
-类别：`application`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`application`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_suspend(void);
@@ -537,7 +575,7 @@ void rtos_sched_suspend(void);
 <a id="api-rtos_sched_resume"></a>
 ### `rtos_sched_resume`
 
-类别：`application`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`application`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_resume(void);
@@ -553,7 +591,7 @@ void rtos_sched_resume(void);
 <a id="api-rtos_sched_get_tick_count"></a>
 ### `rtos_sched_get_tick_count`
 
-类别：`application`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`application`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 rtos_tick_t rtos_sched_get_tick_count(void);
@@ -569,7 +607,7 @@ rtos_tick_t rtos_sched_get_tick_count(void);
 <a id="api-rtos_sched_get_state"></a>
 ### `rtos_sched_get_state`
 
-类别：`application`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`application`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 rtos_sched_state_t rtos_sched_get_state(void);
@@ -585,7 +623,7 @@ rtos_sched_state_t rtos_sched_get_state(void);
 <a id="api-rtos_sched_context_switch"></a>
 ### `rtos_sched_context_switch`
 
-类别：`internal_export`。声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+类别：`internal_export`。声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；实现：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 ```c
 void rtos_sched_context_switch(void);
@@ -603,7 +641,7 @@ void rtos_sched_context_switch(void);
 <a id="api-rtos_port_critical_nesting_error"></a>
 ### `rtos_port_critical_nesting_error`
 
-类别：`internal_export`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`internal_export`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_critical_nesting_error(uint32_t nesting);
@@ -618,7 +656,7 @@ void rtos_port_critical_nesting_error(uint32_t nesting);
 <a id="api-rtos_port_critical_test_hook"></a>
 ### `rtos_port_critical_test_hook`
 
-类别：`hil_only`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[basepri_regressions.c](../../hil/fw/Src/basepri_regressions.c)。
+类别：`hil_only`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[basepri_regressions.c](../../hil/fw/Src/basepri_regressions.c)。
 
 ```c
 void rtos_port_critical_test_hook(uint32_t stage);
@@ -633,7 +671,7 @@ void rtos_port_critical_test_hook(uint32_t stage);
 <a id="api-rtos_port_enter_critical"></a>
 ### `rtos_port_enter_critical`
 
-类别：`inline_port`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+类别：`inline_port`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```c
 static inline void rtos_port_enter_critical(void);
@@ -649,7 +687,7 @@ static inline void rtos_port_enter_critical(void);
 <a id="api-rtos_port_exit_critical"></a>
 ### `rtos_port_exit_critical`
 
-类别：`inline_port`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+类别：`inline_port`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```c
 static inline void rtos_port_exit_critical(void);
@@ -689,7 +727,7 @@ static inline void rtos_port_exit_local_critical(uint32_t mask);
 <a id="api-rtos_port_in_isr"></a>
 ### `rtos_port_in_isr`
 
-类别：`inline_port`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+类别：`inline_port`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```c
 static inline rtos_bool_t rtos_port_in_isr(void);
@@ -705,7 +743,7 @@ static inline rtos_bool_t rtos_port_in_isr(void);
 <a id="api-rtos_port_init_stack"></a>
 ### `rtos_port_init_stack`
 
-类别：`port_internal`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_internal`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 rtos_stack_t *rtos_port_init_stack(rtos_stack_t *stack_top,
@@ -724,7 +762,7 @@ rtos_stack_t *rtos_port_init_stack(rtos_stack_t *stack_top,
 <a id="api-rtos_port_context_switch"></a>
 ### `rtos_port_context_switch`
 
-类别：`port_internal`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_internal`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_context_switch(void);
@@ -740,7 +778,7 @@ void rtos_port_context_switch(void);
 <a id="api-rtos_port_start_first_task"></a>
 ### `rtos_port_start_first_task`
 
-类别：`port_internal`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_internal`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_start_first_task(void) __attribute__((noreturn));
@@ -748,15 +786,15 @@ void rtos_port_start_first_task(void) __attribute__((noreturn));
 
 - 参数：无参数；current和初始栈/向量/优先级有效。
 - 上下文：仅启动Thread。
-- 行为/阻塞：设BASEPRI门槛，清PRIMASK，ISB后SVC0安装首个PSP。
+- 行为/阻塞：主线用 BASEPRI 和 SVC 安装首个 PSP。基线在 PRIMASK 下安装 PSP 并直接跳转。
 - 返回/失败：声明noreturn，无配置错误返回。
 - 寿命/所有权：进入首个任务，不恢复原启动调用流程。
-- 边界：SVC须高于门槛；不是普通保存/恢复屏蔽接口。
+- 边界：主线 SVC 须高于门槛。该入口不用于普通屏蔽恢复。
 
 <a id="api-rtos_port_start_scheduler"></a>
 ### `rtos_port_start_scheduler`
 
-类别：`port_internal`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_internal`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_start_scheduler(void);
@@ -765,16 +803,16 @@ void rtos_port_start_scheduler(void);
 - 参数：无参数。`SystemCoreClock / RTOS_CONFIG_TICK_RATE_HZ` 的整数商须在
   `[2, 0x01000000]` 范围内，对应 SysTick LOAD 的 `[1, 0x00FFFFFF]`。
 - 上下文：仅受启动保护的Thread。
-- 行为/阻塞：使能FPU ASPEN/LSPEN、清临界区计数/保存槽、写SysTick LOAD/VAL/CTRL。
+- 行为/阻塞：仅浮点入口使能 ASPEN/LSPEN、清临界区计数/保存槽、写SysTick LOAD/VAL/CTRL。
 - 返回/失败：void。周期无效时端口配置保持原值，启用断言时触发断言。调度器通过
   内部可返回状态的入口传播错误，应用可检查 `rtos_start()` 的返回值。
 - 寿命/所有权：不配BSP时钟树或异常优先级，不可运行中重调。
-- 边界：当前port编译要求ARMv7E-M；PRIMASK宏选项不证明支持M0/M3。
+- 边界：选择与架构及浮点 ABI 匹配的单一入口，参照端口表核对 NVIC 位宽。
 
 <a id="api-rtos_port_sys_tick_handler"></a>
 ### `rtos_port_sys_tick_handler`
 
-类别：`exception_entry`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`exception_entry`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_sys_tick_handler(void);
@@ -790,7 +828,7 @@ void rtos_port_sys_tick_handler(void);
 <a id="api-rtos_port_pend_sv_handler"></a>
 ### `rtos_port_pend_sv_handler`
 
-类别：`exception_entry`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`exception_entry`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_pend_sv_handler(void) __attribute__((naked));
@@ -806,14 +844,14 @@ void rtos_port_pend_sv_handler(void) __attribute__((naked));
 <a id="api-rtos_port_svc_handler"></a>
 ### `rtos_port_svc_handler`
 
-类别：`exception_entry`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`exception_entry`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_svc_handler(void) __attribute__((naked));
 ```
 
 - 参数：无参数；current是已构造首任务。
-- 上下文：仅启动SVC Handler模式。
+- 上下文：仅主线启动 SVC Handler 模式。基线保留入口将误调用转入故障。
 - 行为/阻塞：naked恢复首个现场/PSP，清BASEPRI，以EXC_RETURN进入Thread。
 - 返回/失败：异常返回进入首任务，不恢复原启动C调用栈。
 - 寿命/所有权：首任务TCB/栈保持有效。
@@ -822,7 +860,7 @@ void rtos_port_svc_handler(void) __attribute__((naked));
 <a id="api-rtos_port_disable_interrupts"></a>
 ### `rtos_port_disable_interrupts`
 
-类别：`port_lowlevel`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_lowlevel`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_disable_interrupts(void);
@@ -838,7 +876,7 @@ void rtos_port_disable_interrupts(void);
 <a id="api-rtos_port_enable_interrupts"></a>
 ### `rtos_port_enable_interrupts`
 
-类别：`port_lowlevel`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_lowlevel`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_enable_interrupts(void);
@@ -854,7 +892,7 @@ void rtos_port_enable_interrupts(void);
 <a id="api-rtos_port_isr_priority"></a>
 ### `rtos_port_isr_priority`
 
-类别：`port_observation`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_observation`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 uint32_t rtos_port_isr_priority(void);
@@ -870,7 +908,7 @@ uint32_t rtos_port_isr_priority(void);
 <a id="api-rtos_port_get_interrupt_mask"></a>
 ### `rtos_port_get_interrupt_mask`
 
-类别：`port_observation`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_observation`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 uint32_t rtos_port_get_interrupt_mask(void);
@@ -886,7 +924,7 @@ uint32_t rtos_port_get_interrupt_mask(void);
 <a id="api-rtos_port_set_interrupt_mask"></a>
 ### `rtos_port_set_interrupt_mask`
 
-类别：`port_lowlevel`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_lowlevel`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 void rtos_port_set_interrupt_mask(uint32_t mask);
@@ -902,7 +940,7 @@ void rtos_port_set_interrupt_mask(uint32_t mask);
 <a id="api-rtos_port_get_critical_nesting"></a>
 ### `rtos_port_get_critical_nesting`
 
-类别：`port_observation`。声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+类别：`port_observation`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 ```c
 uint32_t rtos_port_get_critical_nesting(void);
@@ -920,7 +958,7 @@ uint32_t rtos_port_get_critical_nesting(void);
 <a id="api-RTOS_ASSERT"></a>
 ### `RTOS_ASSERT`
 
-声明/实现：[rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。
+声明/实现：[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。
 
 ```text
 RTOS_ASSERT(cond)
@@ -933,7 +971,7 @@ RTOS_ASSERT(cond)
 <a id="api-RTOS_ASSERT_ISR_STATE_OK"></a>
 ### `RTOS_ASSERT_ISR_STATE_OK`
 
-声明/实现：[rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。
+声明/实现：[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。
 
 ```text
 RTOS_ASSERT_ISR_STATE_OK(in_isr)
@@ -946,7 +984,7 @@ RTOS_ASSERT_ISR_STATE_OK(in_isr)
 <a id="api-RTOS_ASSERT_ISR_OK"></a>
 ### `RTOS_ASSERT_ISR_OK`
 
-声明/实现：[rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。
+声明/实现：[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。
 
 ```text
 RTOS_ASSERT_ISR_OK()
@@ -959,7 +997,7 @@ RTOS_ASSERT_ISR_OK()
 <a id="api-RTOS_PORT_ENTER_CRITICAL"></a>
 ### `RTOS_PORT_ENTER_CRITICAL`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_ENTER_CRITICAL()
@@ -972,7 +1010,7 @@ RTOS_PORT_ENTER_CRITICAL()
 <a id="api-RTOS_PORT_EXIT_CRITICAL"></a>
 ### `RTOS_PORT_EXIT_CRITICAL`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_EXIT_CRITICAL()
@@ -1003,7 +1041,7 @@ RTOS_PORT_EXIT_LOCAL_CRITICAL(mask)
 <a id="api-RTOS_PORT_IN_ISR"></a>
 ### `RTOS_PORT_IN_ISR`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_IN_ISR()
@@ -1016,7 +1054,7 @@ RTOS_PORT_IN_ISR()
 <a id="api-RTOS_PORT_DISABLE_INTERRUPTS"></a>
 ### `RTOS_PORT_DISABLE_INTERRUPTS`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_DISABLE_INTERRUPTS()
@@ -1029,7 +1067,7 @@ RTOS_PORT_DISABLE_INTERRUPTS()
 <a id="api-RTOS_PORT_ENABLE_INTERRUPTS"></a>
 ### `RTOS_PORT_ENABLE_INTERRUPTS`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_ENABLE_INTERRUPTS()
@@ -1042,7 +1080,7 @@ RTOS_PORT_ENABLE_INTERRUPTS()
 <a id="api-RTOS_PORT_CRITICAL_TEST_HOOK"></a>
 ### `RTOS_PORT_CRITICAL_TEST_HOOK`
 
-声明/实现：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 ```text
 RTOS_PORT_CRITICAL_TEST_HOOK(stage)
@@ -1061,7 +1099,7 @@ RTOS_PORT_CRITICAL_TEST_HOOK(stage)
 extern uint32_t SystemCoreClock;
 ```
 
-声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；定义：[system_stm32f4xx.c](../../Core/Src/system_stm32f4xx.c)。
+声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；定义：[system_stm32f4xx.c](../../Core/Src/system_stm32f4xx.c)。
 
 BSP维护的内核时钟Hz；端口启动时读取。直接改变量不会自动重配时钟树或SysTick，应通过完整BSP流程更新。
 
@@ -1072,7 +1110,7 @@ BSP维护的内核时钟Hz；端口启动时读取。直接改变量不会自动
 extern volatile uint32_t rtos_port_crit_nest;
 ```
 
-声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；定义：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；定义：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 全局临界区深度；仅端口更新，诊断只读，应用不得清零来“修复卡死”。不同于kernel.critical_nesting字段。
 
@@ -1083,7 +1121,7 @@ extern volatile uint32_t rtos_port_crit_nest;
 extern volatile uint32_t rtos_port_saved_mask;
 ```
 
-声明：[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)；定义：[port.c](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
+声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；定义：[port.c](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)。
 
 最外层enter保存的BASEPRI或PRIMASK；按嵌套协议解释，不是实时寄存器，也不是每任务保存槽。
 
@@ -1094,14 +1132,14 @@ extern volatile uint32_t rtos_port_saved_mask;
 extern rtos_kernel_t rtos_kernel;
 ```
 
-声明：[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)；定义：[rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c)。
+声明：[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)；定义：[rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c)。
 
 唯一内核状态实例；应用只读诊断，volatile不保证跨字段一致快照，不授权改写链表或current/next。
 
 ## 公共类型、枚举与ABI
 
-来源：[rtos_types.h](../../RTOS/Core/Inc/rtos_types.h)、[rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)、
-[rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)、[rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+来源：[rtos_types.h](../../BitRTOS/Core/Inc/rtos_types.h)、[rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)、
+[rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)、[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 公开结构布局用于ABI和调试，不授权应用直接改写内核字段。
 
 | 类型/常量 | 实际约定 |
@@ -1113,12 +1151,12 @@ extern rtos_kernel_t rtos_kernel;
 | `rtos_task_func_t` | `void (*)(void *arg)`；arg借用；入口应循环或明确自删，直接return走内部exit_handler |
 | `rtos_timer_cb_t` | `void (*)(void *arg)`；回调在timer服务任务执行，非硬件IRQ；详见服务契约 |
 | `rtos_hook_t` | `void (*)(void)`；类型自身不指定钩子实际上下文 |
-| `rtos_status_t` | OK=0，PARAM=-1，NO_MEM=-2，TIMEOUT=-3，ISR=-4，ALREADY=-5，NULL=-6，OVERFLOW=-7，DELETED=-8，SCHED=-9；每API只返回其实现子集 |
+| `rtos_status_t` | OK=0，PARAM=-1，NO_MEM=-2，TIMEOUT=-3，ISR=-4，ALREADY=-5，NULL=-6，OVERFLOW=-7，DELETED=-8，SCHED=-9，BUSY=-10。各 API 仅返回其实现子集 |
 | `rtos_task_state_t` | READY=0、RUNNING=1、BLOCKED=2、SUSPENDED=3、DELAYED=4、DELETED=5、INITIALIZING=6。有限对象等待通常DELAYED，永久等待BLOCKED；只看state不能判断等待原因 |
 | `rtos_notify_type_t` | NONE=0（当前notify不支持）、VALUE=1、BIT=2、INCREMENT=3 |
 | `rtos_sched_state_t` | NOT_STARTED=0、RUNNING=1、SUSPENDED=2、STOPPED=3；当前没有正常stop API |
 | `RTOS_PORT_STACK_ALIGN_MASK` | STACK_ALIGNMENT-1转换为rtos_stack_t，当前7，用于栈顶向下对齐 |
-| `RTOS_PORT_EXC_RETURN_NO_FPU/WITH_FPU` | 0xfffffffd/0xffffffed；由异常帧决定，不是普通C函数指针 |
+| `RTOS_PORT_EXC_RETURN_NO_FPU/WITH_FPU` | Armv6/7-M 的基本帧为 0xFFFFFFFD，Armv7E-M 浮点扩展帧为 0xFFFFFFED。Armv8-M 非安全基本帧和浮点扩展帧分别为 0xFFFFFFBC、0xFFFFFFAC |
 | `RTOS_VERSION_MAJOR/MINOR/PATCH/STRING` | 1/0/0及"1.0.0"；版本字符串不唯一标识源码/配置 |
 | `RTOS_PORT_TEST_ENTER_MASKED/ENTER_SAVED/ENTER_COUNTED/EXIT_COUNTED/EXIT_RESTORED` | RTOS_HIL_CRITICAL_TEST下分别为1/2/3/4/5；仅夹具事务阶段，不是应用状态码 |
 
@@ -1128,12 +1166,12 @@ extern rtos_kernel_t rtos_kernel;
 | TCB字段组 | 所有者及可观察含义 |
 |---|---|
 | top_of_stack / stack_base / stack_size | 内核保存的sp、最低地址、栈字数；top_of_stack必须偏移0。运行中保存sp可能落后实时PSP |
-| priority / base_priority / state / is_static | 有效/基础优先级、状态、内核是否回收TCB/栈；应用通过API修改 |
+| priority / base_priority / state / is_static / is_creating_task | 有效及基础优先级、状态、存储归属和创建者保护标志，应用只通过 API 操作 |
 | next_ready / prev_ready / next_all | 前两字段被 ready 环、delay 链或延期释放链复用；next_all 属于构造与存活地址登记桶 |
 | wait_node / wake_tick / blocked_on / wait_result | 内部等待协议；通知用blocked_on==(void*)tcb哨兵。唤醒/切换存在中间窗口，不能仅凭单字段判错 |
 | notify_value / notify_state | 值与内部IDLE/PENDING/RECEIVED状态；通过notify/wait消费，应用不直接改写 |
 | name / task_id / switch_count | 名称截断到MAX_TASK_NAME_LEN-1字节；ID是uint32计数，当前无耗尽拒绝，极限会回绕；切换计数也会回绕 |
-| run_time_counter / stack_magic / perf_* | 条件编译字段；热路径统计未启用时相关0值不能解释为任务从未运行 |
+| stack_magic / perf_* | 条件编译字段，热路径统计未启用时相关 0 值不能解释为任务从未运行 |
 
 `rtos_wait_node_t`是TCB内嵌侵入式协议节点，包括on_timeout、tcb、wake_tick、timed_out、
 wait_obj、next/prev、transfer_buf、transfer_size、to_front、list_head、queue_bitmap、is_mutex_wait、
@@ -1147,17 +1185,18 @@ sched_state/tick_count、switch_count、suspend_depth及perf字段均归内核�
 
 ## 配置的实际作用与一致性
 
-配置源：[rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。除ASSERT_ENABLED、USE_BASEPRI等
+配置源：[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。除ASSERT_ENABLED、USE_BASEPRI等
 显式#ifndef项外，多数宏直接#define，命令行-D不能可靠覆盖。应在明确配置副本中统一设置并
-记录全部翻译单元的配置；涉及对象布局的改动必须完整重编译。以下覆盖该头当前配置项。
+记录全部翻译单元的配置；涉及对象布局的改动必须完整重编译。下表默认值以 F446 演示为准。
 
 | 配置（省略RTOS_CONFIG_前缀） | 默认值及实现边界 |
 |---|---|
+| PROFILE / NVIC_PRIO_BITS | 基线 SMALL / 2，M3 和 M33 为 CONTROL / 4，M4 和 M7 为 DEMO / 4。实际优先级位数由器件决定，全工程统一覆盖。 |
 | TICK_RATE_HZ | 1000；不是通用ms单位；BSP须验证时钟除法及SysTick重载范围 |
 | MAX_PRIORITIES | 32；单32位位图，配置必须适合1..32，不提供扩成>32的实现 |
 | USE_TIME_SLICING | 1；抢占模式下控制Tick同级轮转；显式yield独立执行 |
 | USE_PREEMPTION | 1；0为合作模式，运行中的应用任务主动让出或阻塞才切换，idle仍可被唤醒任务替换 |
-| MINIMAL_STACK_SIZE | 128字；建议值，task_create/static的实际硬校验最小96字 |
+| MINIMAL_STACK_SIZE | 建议值 128 字。创建下限默认为 96 字，开启 MPU 栈保护时为 112 字 |
 | IDLE_TASK_STACK_SIZE | 128字；idle静态栈，须满足真实调用需求 |
 | USE_IDLE_HOOK / USE_DELETE_HOOK | 1/0；控制调用点，不删除可覆盖弱符号本身 |
 | MAX_TASK_NAME_LEN | 16含NUL；默认最多15字节名称，不是Unicode字符数量 |
@@ -1166,10 +1205,10 @@ sched_state/tick_count、switch_count、suspend_depth及perf字段均归内核�
 | MAX_SEMAPHORES / MAX_MUTEXES / MAX_QUEUES / MAX_EVENT_GROUPS | 各8；不是用户存储init接口的统一容量保证，实际限制须按各IPC实现核对；USB有独立OSAL容量 |
 | USE_TIMERS | 1；rtos_init建立timer服务；关闭存根/错误见服务契约 |
 | TIMER_TASK_STACK_SIZE / TIMER_TASK_PRIORITY | 256字/30；回调在服务任务执行，长耗时会影响其他软件定时器 |
-| GENERATE_RUN_TIME_STATS | 1；控制TCB/kernel统计字段，不等于所有运行时长都在测量 |
+| GENERATE_RUN_TIME_STATS | 1，控制内核 Idle 计数。任务运行时间使用独立的热路径统计配置 |
 | CHECK_FOR_STACK_OVERFLOW | 2；0关闭，1巡检TCB魔数及保存SP下界，2同时检查实际栈首字 |
 | ASSERT_ENABLED | 1；0使条件不求值，优先级违约不再由此捕获，调用限制仍有效 |
-| USE_PERF_MONITOR / PERF_USE_DWT | 1/1；性能结构/实现及DWT选择；见性能契约，不能从注释中的M0回退推断port支持M0 |
+| USE_PERF_MONITOR / PERF_USE_DWT | F446 默认 1/1。M3、Armv8-M 与基线默认 DWT 为 0，基线禁止启用 DWT |
 | PERF_TASK_REGISTRY_SIZE / PERF_POOL_REGISTRY_SIZE | MAX_TASKS+2=18 / 8；观察登记容量，不是任务构造统一上限 |
 | PERF_STACK_WATERMARK | 1；创建时未用栈水印，历史观测不是最大栈严格证明 |
 | PERF_HOTPATH_STATS | 0；控制pend/commit的统计钩子；相关时长/CPU/延迟为0先检查配置 |
@@ -1181,7 +1220,7 @@ sched_state/tick_count、switch_count、suspend_depth及perf字段均归内核�
 | USB_MSC_RAM_DISK_SIZE / USB_MSC_READONLY | 32768字节 / 0；RAM盘及写保护，不跨复位持久化 |
 | USB_HEAP_SIZE | 8192字节配置；实际分档布局和分配限制见USB契约，不推断等于通用heap可用字节，也不与libc malloc/rtos_heap混用 |
 | STACK_ALIGNMENT | 8字节；port向下对齐栈顶，调用者保证有效容量与对齐 |
-| USE_BASEPRI / MAX_SYSCALL_INTERRUPT_PRIORITY | 1 / (5<<4)=0x50；编码门槛不是逻辑优先级5；PRIMASK模式屏蔽全部可配置IRQ，但不放宽非法上下文契约 |
+| USE_BASEPRI / MAX_SYSCALL_INTERRUPT_PRIORITY | 主线默认使用 BASEPRI，基线只使用 PRIMASK。系统调用阈值默认按 NVIC 位宽取 0x40（2、3 位）或 0x50（4 至 8 位） |
 
 ## 当前实现的核对重点
 

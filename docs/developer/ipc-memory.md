@@ -10,7 +10,7 @@
 | 任务之间串行访问同一设备或数据结构 | `rtos_mutex_*` | 跟踪拥有者、递归次数和优先级继承，获取和释放仅限任务 |
 | 传递有顺序的采样、控制命令或描述符 | `rtos_queue_*` | 固定容量、固定消息长度，复制消息。满和空分别支持等待 |
 | 等待多个模块就绪，或观察一组故障状态 | `rtos_event_*` | 每一位保存状态。支持任一或全部条件，可选择在满足时消费 |
-| 反复借用等长的采样包或协议块 | `rtos_mempool_*` | 应用自备固定大小缓存，分配取链首，释放扫描空闲链以拒绝重复归还 |
+| 反复借用等长的采样包或协议块 | `rtos_mempool_*` | 应用自备固定大小缓存。小池可以扫描空闲链防重复归还，频繁归还可提供位图实现常数时间检查 |
 | 分配不同大小的任务资源或工作缓冲 | `rtos_heap_*` | 单个按地址 first-fit 堆，检查点减少重复扫描，分配最坏线性、释放固定步数 |
 
 先明确跨上下文传递的内容。ADC 每次中断产生一条带序号的数据，用队列保留顺序。若设备寄存器本身提供待处理状态，任务收到提示后能排空设备缓冲，用二值信号量表示“有工作”。若两个任务要共用同一条 I²C 总线，用互斥锁保护一次完整的设备事务。校准完成、探头在线等持续条件，可用事件组集中表达。
@@ -42,9 +42,9 @@
 |---|---|
 | `sem_give`、`event_set`、`event_clear` | 任务、启动或合法 ISR。可请求 PendSV，调用本身不等待 |
 | `sem_take`、`queue_send`、`queue_recv`、`event_wait` | 任务可等待。启动阶段仅能走立即完成的路径。合法 ISR 必须传 `RTOS_NO_WAIT` |
-| `mutex_take`、`mutex_give` | 需要当前任务作为拥有者。已初始化对象从 ISR 调用会收到 `RTOS_ERR_ISR` |
+| `mutex_take`、`mutex_give` | 需要当前任务作为拥有者。对已初始化对象，ISR 收到 `RTOS_ERR_ISR`，无当前任务的启动线程收到 `RTOS_ERR_SCHED` |
 | 信号量、队列、事件组和互斥锁的 `init`、`deinit` | 启动、任务或合法 ISR。可能遍历任务表、锁登记表或唤醒全部等待者 |
-| `mempool_init`、`mempool_alloc`、`mempool_free` | 启动、任务或合法 ISR。`init` 和 `free` 的屏蔽窗口随块数增长 |
+| `mempool_init`、`mempool_init_indexed`、`mempool_alloc`、`mempool_free` | 启动、任务或合法 ISR。两种初始化都要串起全部块，推荐在启动阶段完成。普通池归还还要扫描空闲链 |
 | `heap_alloc`、`heap_free`、`heap_get_max_alloc` | 堆初始化后可在任务或合法 ISR 使用。`alloc` 和最大连续容量查询可能扫描物理块 |
 | 对象计数、事件位和堆轻量查询 | 在控制块仍有效的任务或合法 ISR 使用，仅作为观察值 |
 
@@ -136,7 +136,9 @@ rtos_status_t measurement_wait(void)
 | [`rtos_mutex_give(mutex)`](../ai/contracts_ipc_memory.md#api-rtos_mutex_give) | 拥有者释放一层，递归数归零后才释放或交接。成功 `RTOS_OK`。`NULL` 为 `RTOS_ERR_NULL`，未初始化、非拥有者或计数为零为 `RTOS_ERR_PARAM`，从 ISR 调用已初始化对象为 `RTOS_ERR_ISR` |
 | [`rtos_mutex_deinit(mutex)`](../ai/contracts_ipc_memory.md#api-rtos_mutex_deinit) | `NULL` 为 `RTOS_ERR_NULL`。对有效对象从登记表移除，取消仍登记等待和未确认交接，重新计算旧拥有者的优先级，返回 `RTOS_OK`。调用前应通知已持锁的业务任务停止访问受保护资源 |
 
-启动阶段应完成互斥锁初始化，再由运行中的任务获取。当前实现可能在无当前 TCB 的启动线程中退化为返回成功而没有拥有者，业务不依赖此路径。死锁仍需由统一锁顺序和有限等待处理。删除任务时，内核移交或释放该任务持有的锁，应用负责恢复可能只写了一半的业务状态。锁竞争后的继承计算使用登记表大小相关的栈上暂存，仅在需要时进行。提高 `RTOS_CONFIG_MAX_MUTEXES` 时应同时评估任务栈用量和临界区最长耗时。
+启动阶段可以初始化互斥锁，把第一次取锁放到任务入口。已初始化对象在没有当前任务时调用 `take` 或 `give` 均返回 `RTOS_ERR_SCHED`，即便指定 `RTOS_NO_WAIT` 也无法取得所有权。死锁仍需由统一锁顺序和有限等待处理。删除任务时，内核移交或释放该任务持有的锁，应用负责恢复可能只写了一半的业务状态。
+
+继承计算使用随锁登记容量增长的栈上暂存。提高 `RTOS_CONFIG_MAX_MUTEXES` 时要评估调用任务栈、处理中断的 MSP 和最长屏蔽时间。同时到期的同锁等待者在延时链连续、拥有者不可运行且未等待其他互斥锁时，可以共享一次继承重算。每个等待者仍单独收到超时结果。跨锁、持锁任务就绪或传递继承等场景仍可能逐人重算，响应预算要覆盖这些情况。
 
 ### 锁住哪一段代码
 
@@ -299,11 +301,14 @@ rtos_bool_t board_wait_until_ready(void)
 | API | 参数、返回和状态变化 |
 |---|---|
 | [`rtos_mempool_init(pool, base, block_size, block_count)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_init) | 指针和尺寸均须有效。拒绝未对齐的基址、舍入或乘积溢出、地址区间回绕，以及实际写入区与池控制块重叠，返回 `RTOS_ERR_PARAM`。成功时重建空闲链，返回 `RTOS_OK` |
+| [`rtos_mempool_init_indexed(pool, base, block_size, block_count, &index)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_init_indexed) | 同普通池，另检查占用位图指针、字数、对齐与重叠。非法返回 `RTOS_ERR_PARAM`，成功仅清零需要的位图字并建立空闲链，返回 `RTOS_OK` |
 | [`rtos_mempool_alloc(pool)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_alloc) | `NULL` 或池耗尽返回 `NULL`。成功返回完整块起点，空闲计数减一。块内容由应用自行填充 |
-| [`rtos_mempool_free(pool, block)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_free) | 同池、仍借出的一块完整起点才能归还。空指针返回 `RTOS_ERR_NULL`，越界、内部地址或非法状态为 `RTOS_ERR_PARAM`，当前空闲链已包含该块时为 `RTOS_ERR_ALREADY`。成功以该块存放空闲链接，返回 `RTOS_OK` |
+| [`rtos_mempool_free(pool, block)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_free) | 同池、仍借出的一块完整起点才能归还。空指针返回 `RTOS_ERR_NULL`，越界、内部地址或非法状态为 `RTOS_ERR_PARAM`，空闲链或索引显示该块已经空闲时为 `RTOS_ERR_ALREADY`。成功以该块存放空闲链接，返回 `RTOS_OK` |
 | [`rtos_mempool_get_free(pool)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_get_free) | 读取空闲块数，`NULL` 返回 0。查询无预留效果 |
 
-池初始化最坏 O(块数)，分配 O(1)，释放为防重复归还扫描空闲链，最坏 O(块数)。大池在高频路径使用时，应按目标板实测最长内核中断屏蔽区间。应用需要显式管理借用归属和归还时机，避免同址重新分配后继续使用旧指针。“归还后还能从地址读取”属于生命周期错误，即使池恰好尚未重写载荷。
+**如何选择。** 两种池初始化都要遍历全部块，分配均为 O(1)。少量块可用普通池，归还时扫描空闲链，最坏 O(块数)。需要可预测的归还时间时，选索引池。分配和归还多做一次占用位检查和更新，归还变为 O(1)。两者都需要实测目标板的中断屏蔽时间，都无法识别同址重新借出后的旧指针。
+
+**如何准备位图。** 对 N 个块，准备长度至少为 `1U + (N - 1U) / 32U` 的静态 `uint32_t` 数组，N 必须大于零。配置 `rtos_mempool_index_t` 的 `bitmap` 指向数组，`word_count` 填数组元素个数。例如 65 块填 3，占 12 字节。配置本身可在初始化函数内声明。位图须保持可写、自然对齐，与池控制块和块存储分离，使用期间由内核独占。池控制块增加一个位图指针，切换到这一版应干净重编所有引用该类型的对象文件。
 
 池控制块没有独立的注销 API。初始化时会尝试加入性能监视器的池登记表，表满仍可成功初始化和使用该池。启用 `RTOS_CONFIG_USE_PERF_MONITOR` 时，已登记控制块须保持有效直到登记表受控重置，通常使用静态存储。重建前要收回全部块并停止并发访问。`rtos_mempool_init` 不判断是否仍有外借块。初始化会改写每块前部，因此禁止把仍被业务使用的缓冲传入重新初始化。
 
@@ -332,7 +337,7 @@ rtos_status_t packet_release(uint8_t *packet)
 }
 ```
 
-若借用块通过指针消息送给另一个任务，发送 `RTOS_OK` 后由接收任务负责归还。发送失败时所有权留在发送方。建议为池耗尽单独记录计数，避免把暂时无块与参数错误混为一种状态。队列关闭时，已经排队但无人消费的块依然需要由应用回收。
+[完整的索引池与队列示例](../ai/examples/memory.c)使用 `ai_example_frame_prepare` 建立 8 个 128 字节块和深度为 4 的描述符队列。生产端 `ai_example_frame_publish` 可用于任务或允许调用内核的 ISR，只做无等待投递。载荷复制虽在队列临界区外，仍占 ISR 时间。池耗尽返回 `RTOS_ERR_NO_MEM`，队列已满则归还所借的块并返回 `RTOS_ERR_TIMEOUT`，归还异常优先上报。消费端 `ai_example_frame_consume` 在任务中最多等待 10 Tick，成功后计算校验和并归还。关停前排空仍在队列中的块，避免强制删除持块任务。
 
 ### 跟踪所有权和容量
 
@@ -421,8 +426,8 @@ void work_buffer_free(void *buffer)
 
 ## 源码查阅
 
-- 信号量和互斥锁。[rtos_sem.h](../../RTOS/Core/Inc/rtos_sem.h) · [rtos_sem.c](../../RTOS/IPC/rtos_sem.c) · [rtos_mutex.h](../../RTOS/Core/Inc/rtos_mutex.h) · [rtos_mutex.c](../../RTOS/IPC/rtos_mutex.c)
-- 消息队列和事件组。[rtos_queue.h](../../RTOS/Core/Inc/rtos_queue.h) · [rtos_queue.c](../../RTOS/IPC/rtos_queue.c) · [rtos_event.h](../../RTOS/Core/Inc/rtos_event.h) · [rtos_event.c](../../RTOS/IPC/rtos_event.c)
-- 等待与调度。[rtos_wait.c](../../RTOS/Core/Src/rtos_wait.c) · [rtos_sched.c](../../RTOS/Core/Src/rtos_sched.c) · [rtos_task.c](../../RTOS/Core/Src/rtos_task.c)
-- 内存和配置。[rtos_mem.h](../../RTOS/Core/Inc/rtos_mem.h) · [rtos_mempool.c](../../RTOS/Memory/rtos_mempool.c) · [rtos_heap.h](../../RTOS/Core/Inc/rtos_heap.h) · [rtos_heap.c](../../RTOS/Memory/rtos_heap.c) · [rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)
+- 信号量和互斥锁。[rtos_sem.h](../../BitRTOS/Core/Inc/rtos_sem.h) · [rtos_sem.c](../../BitRTOS/IPC/rtos_sem.c) · [rtos_mutex.h](../../BitRTOS/Core/Inc/rtos_mutex.h) · [rtos_mutex.c](../../BitRTOS/IPC/rtos_mutex.c)
+- 消息队列和事件组。[rtos_queue.h](../../BitRTOS/Core/Inc/rtos_queue.h) · [rtos_queue.c](../../BitRTOS/IPC/rtos_queue.c) · [rtos_event.h](../../BitRTOS/Core/Inc/rtos_event.h) · [rtos_event.c](../../BitRTOS/IPC/rtos_event.c)
+- 等待与调度。[rtos_wait.c](../../BitRTOS/Core/Src/rtos_wait.c) · [rtos_sched.c](../../BitRTOS/Core/Src/rtos_sched.c) · [rtos_task.c](../../BitRTOS/Core/Src/rtos_task.c)
+- 内存和配置。[rtos_mem.h](../../BitRTOS/Core/Inc/rtos_mem.h) · [rtos_mempool.c](../../BitRTOS/Memory/rtos_mempool.c) · [rtos_heap.h](../../BitRTOS/Core/Inc/rtos_heap.h) · [rtos_heap.c](../../BitRTOS/Memory/rtos_heap.c) · [rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)
 - 按函数名索引的公共契约。[IPC 与内存 API 契约](../ai/contracts_ipc_memory.md)

@@ -61,11 +61,11 @@
 | 常驻 RAM | 查看 `.data`、`.bss`、放在 RAM 的代码及自定义 section。控制块大小按实际目标和构建计算 | 最终链接 map 与 ELF section。 |
 | 任务栈 | `栈元素数 × sizeof(rtos_stack_t)`，加上独立 TCB。默认 128 字的常规最小配置换算为 512 字节 | 静态栈所在的符号或动态任务的 RTOS 堆使用量。 |
 | 异常栈 | 单独估算 MSP 上最坏的 ISR 嵌套和故障处理，计入使用的 ABI 对齐与 FPU 帧 | 启动向量的 MSP、目标链接边界和调试现场。 |
-| 队列与池 | 队列按容量乘消息字节数核算，再计控制块。固定块池按块尺寸乘块数核算 | 任务声明的静态缓冲、队列初始化参数、内存池注册。 |
+| 队列与池 | 队列按容量乘消息字节数核算，再计控制块。固定块池按对齐后步长乘块数核算，索引池另计每 32 块 4 字节，不足 32 块向上取整 | 任务声明的静态缓冲、队列初始化参数、内存池注册与位图。 |
 | RTOS 堆 | 默认预留 32 KiB，运行中查询总空闲与最大连续可分配字节 | `rtos_heap_get_free()`、`rtos_heap_get_max_alloc()`。 |
 | USB 专用区 | 按实际启用类计入 OSAL 池、端点缓冲、工作任务栈、MSC 介质和 USB 专用池 | USB 符号及 map。默认 32 KiB RAM 盘和 USB 专用池各单独占用存储。 |
 
-静态 RTOS 堆、静态任务栈和 USB 池通常已经包含在 `.bss` 中。预算表中的细项用于解释总量来源，汇总链接占用时只加一次。当前 F446 FLASH 链接脚本把 RAM 定为 128 KiB。若应用使用 C 库分配器，F446 的 `_sbrk()` 从链接符号 `_end` 起扩展，超过由 `_estack` 扣除 MSP 最低预留所得的上界时拒绝。C 堆和 RTOS 静态堆分别计入。链接成功证明当前段布局可以放入，运行时还要覆盖动态堆碎片、栈峰值和嵌套 IRQ。配置见 [rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)、[F446 FLASH 链接脚本](../../STM32F446RETX_FLASH.ld)、[F446 _sbrk 实现](../../Core/Src/sysmem.c) 和 [USB 构建与裁剪](usb.md)。
+静态 RTOS 堆、静态任务栈和 USB 池通常已经包含在 `.bss` 中。预算表中的细项用于解释总量来源，汇总链接占用时只加一次。当前 F446 FLASH 链接脚本把 RAM 定为 128 KiB。若应用使用 C 库分配器，F446 的 `_sbrk()` 从链接符号 `_end` 起扩展，超过由 `_estack` 扣除 MSP 最低预留所得的上界时拒绝。C 堆和 RTOS 静态堆分别计入。链接成功证明当前段布局可以放入，运行时还要覆盖动态堆碎片、栈峰值和嵌套 IRQ。配置见 [rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)、[F446 FLASH 链接脚本](../../STM32F446RETX_FLASH.ld)、[F446 _sbrk 实现](../../Core/Src/sysmem.c) 和 [USB 构建与裁剪](usb.md)。
 
 测栈时分别观察当前栈指针、历史水印和栈哨兵告警。水印以填充值仍然存在的范围为依据，代表到目前为止观察到的消耗。加大输入、使 FPU 分支执行并覆盖深层异常路径后再决定余量。任务水印不能代替 MSP 预算。低频在任务中查询性能统计，多任务整表查询可能在临界区内扫描多份栈。字段、单位和查询上下文见 [性能监视器](kernel.md)。
 
@@ -76,7 +76,7 @@
 3. 核对每个调用 RTOS 的真实外设 IRQ 的编码优先级。F446 默认阈值 `0x50`，逻辑优先级 5～15 的 IRQ 才能使用各自允许的接口。较高紧迫度 IRQ 只执行外设服务及必要记录，把需访问 RTOS 的工作交给合法 IRQ 或任务。移植时核对实际优先级位数和分组。
 4. 有 DMA 的目标另核对设备可访问的 RAM、缓存属性、地址和长度对齐，以及 CPU 与 DMA 交接时相应的缓存维护。移植完成前用已知序号和校验数据检查实际总线传输及重用后的缓冲内容。
 
-参考 [端口源码](../../RTOS/Port/GCC/ARM_CM4F_CM7F/port.c)、[F446 向量文件](../../Core/Startup/startup_stm32f446retx.s) 和 [工程接入](integration.md)。
+参考 [端口源码](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)、[F446 向量文件](../../Core/Startup/startup_stm32f446retx.s) 和 [工程接入](integration.md)。
 
 ## 建立排障现场
 
@@ -162,13 +162,15 @@ x/wx 0xe000ed04
 ### 任务切换或首次启动出现异常
 
 1. 保存串口第一份报告，或用调试器读 `g_fault`。记录 `exc_return`、`sp`、MSP/PSP、CFSR/HFSR/SHCSR、BFAR/MMFAR 有效位和 `FAULT|MASK`。
-2. 读帧前核对模式、栈选择、帧类型和地址范围。F446 的 `frame_valid` 表示实现判定该地址可读取。入栈或出栈报错时要进一步确认内容完整性。Thread/PSP 现场可关联当前任务，Handler 现场应先识别实际异常。
+2. 读帧前核对模式、栈选择、帧类型和地址范围。F446 在 SP 未对齐、核心帧超出 SRAM 或 CFSR 显示硬件压栈失败（MSTKERR、STKERR）时置 `frame_valid=0`，跳过帧解引用。MMFSR 的 bit 3 表示出栈失败 MUNSTKERR，bit 5 表示惰性浮点保存失败 MLSPERR。遇到这些错误仍要独立确认帧内容可信。Thread/PSP 现场可关联当前任务，Handler 现场应先识别实际异常。
 3. 从有效帧提取 PC、LR 和 xPSR，用实际烧录的 ELF 查符号。非精确总线错误可能让 PC 指到随后指令，需结合前后反汇编和外设操作。BFAR/MMFAR 各自以 CFSR 中对应的有效位为准。故障升级成 HardFault 后仍要查 CFSR，处理故障时再次异常也有可能导致处理器 lockup。
 4. 从最终 ELF 检查 SVC/PendSV 的实际入口。若故障只在 `-O0` 出现，分别记录初次 SVC 与多次切换期间 MSP 的变化。旧包装函数生成的 `push {r7}` 会造成 PendSV 后 MSP 下降四字节，也可能破坏任务 R7。核对包装入口、任务交错与浮点上下文，再用同一触发条件做对照。
 
-符号化示例为 `arm-none-eabi-addr2line -f -C -e Debug/f446_rtos.elf 0x08001234`。执行时换入实际 ELF 路径与 PC 地址。
+符号化示例为 `arm-none-eabi-addr2line -f -C -e Debug/BitRTOS.elf 0x08001234`。执行时换入实际 ELF 路径与 PC 地址。
 
 `FAULT|MASK` 行以固定宽度十六进制给出 `basepri`、`primask`、`faultmask` 和 `crit_depth`。F446 默认通过有等待上限的 USART2 轮询输出报告。TCB 的 `top_of_stack` 是上次保存位置，报告中的 `Frame SP` 是异常压栈后的地址。若核心帧位于有效任务栈内，栈高地址减去 `Frame SP` 得到包含异常帧的 `Stack usage`，`Frame SP` 减去栈低地址得到 `Stack free`。两数相加为报告中的任务栈大小。
+
+F446 参考固件会通过 USART2 输出 `BOOT|FAIL|步骤|status=错误码`，在内核、队列、事件、接收启动、USB 或任务创建失败时停机。出现该行应先检查所报步骤的依赖和返回值。日常固件的栈溢出与断言钩子默认停机，只有自测和健壮性夹具覆盖栈溢出钩子并允许返回。故障捕获始终保留，串口数字命令注入故障只在显式编译 `FIRMWARE_FAULT_TASKS=1` 的专用固件中可用。
 
 深入解码见 [HardFault 专项参考](../hardfault_debug.md)、[故障捕获源码](../../Core/Src/stm32f4xx_it.c)、[本项目 CMSIS](../../Drivers/CMSIS/Include/core_cm4.h) 和 [MSP 板上回归](../logs/2026-11-11.md#msp-regression)。架构寄存器说明可查 [Arm Cortex-M4 手册](https://documentation-service.arm.com/static/5f2ac76d60a93e65927bbdc5) 和 [ST PM0214](https://www.st.com/resource/en/programming_manual/pm0214-stm32-cortexm4-mcus-and-mpus-programming-manual-stmicroelectronics.pdf)。
 
@@ -184,10 +186,10 @@ x/wx 0xe000ed04
 |---|---|
 | 某短函数实际花了多少 CPU 周期 | 在支持的目标上读前后周期戳并做无符号减法。说明是否存在 IRQ 抢占，记录空探针开销和时钟。跨一次计数器回绕可用无符号差值，完整间隔须小于一个回绕周期。 |
 | IRQ 从外设事件到入口有多晚 | 用目标定时器输出和 ISR 入口 GPIO，或等价的硬件计时手段测量。把中断响应、处理函数执行和任务接管分别标记。 |
-| CPU 是否繁忙、调度是否反常 | 核对是否开启 `RTOS_CONFIG_PERF_HOTPATH_STATS`，由单一任务周期性取系统快照。查询会推进统计窗口。默认关闭热统计时可出现 CPU 0%、空闲 100% 的占位值。 |
+| CPU 是否繁忙、调度是否反常 | 核对是否开启 `RTOS_CONFIG_PERF_HOTPATH_STATS`，由单一任务周期性取系统快照。查询会推进统计窗口。先检查返回码，再检查 `valid_flags` 中的 `RTOS_PERF_VALID_CPU`。热统计默认关闭，此时 CPU 和空闲均为无效的零值。 |
 | 迁移到另一 MCU 后是否变快 | 分开记录周期与实际时间，同时说明优化级、频率、Flash 等待周期、代码与数据位置、缓存和中断负载。采样最大值是本次观测的上界记录，分析最坏执行时间还需独立的覆盖或时限推导。 |
 
-主张端到端期限时，将释放到就绪、就绪到运行及处理到业务提交分别观察。开启热统计后，可在当前任务调用两次 `rtos_perf_get_task(NULL, ...)`。先用 `switch_count` 判断采样间是否切换，再用窗口内的 DWT 或 Tick 增量核对 `run_cycles`。查询用的 TCB 地址须在受测期间有效。约 24.8 天的有限等待上限和约 49.7 天的 Tick 回绕周期都以 1000 Hz 为前提，系统在 Tick 回绕后继续运行。实现见 [rtos_perf.c](../../RTOS/Services/rtos_perf.c)，时间判读见 [内核与端口](kernel.md)。
+主张端到端期限时，将释放到就绪、就绪到运行及处理到业务提交分别观察。开启热统计后，可在当前任务调用两次 `rtos_perf_get_task(NULL, ...)`。先用 `switch_count` 判断采样间是否切换，再用窗口内的 DWT 或 Tick 增量核对 `run_cycles`。查询用的 TCB 地址须在受测期间有效。约 24.8 天的有限等待上限和约 49.7 天的 Tick 回绕周期都以 1000 Hz 为前提，系统在 Tick 回绕后继续运行。实现见 [rtos_perf.c](../../BitRTOS/Services/rtos_perf.c)，时间判读见 [内核与端口](kernel.md)。
 
 ## 复现与交付
 

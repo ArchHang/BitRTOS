@@ -15,7 +15,7 @@ for the change. Include the validation performed and its limitations.
 
 ## 源码与验证
 
-生产内核在`RTOS/`，权威HIL夹具在`hil/fw/`，固件变体通过`hil/build_fw.ps1`选择。旧测试工程和实验源码不留在活动目录；构建产物和本地回滚副本不入库。资料按[文档导航](docs/README.md)分层，当天更新追加到`docs/logs/YYYY-MM-DD.md`，长期手册原位维护。
+生产内核在`BitRTOS/`，权威HIL夹具在`hil/fw/`，固件变体通过`hil/build_fw.ps1`选择。旧测试工程和实验源码不留在活动目录；构建产物和本地回滚副本不入库。资料按[文档导航](docs/README.md)分层，当天更新追加到`docs/logs/YYYY-MM-DD.md`，长期手册原位维护。
 
 C 修改采用小写下划线标识符、定宽接口类型、4 空格、显式括号和清晰的头文件接口注释。遵守现有 ABI、Cortex-M 上下文保存、中断屏蔽及优先级契约。避免为了代码行数或指令数减少而删去生命周期及等待链保护。
 

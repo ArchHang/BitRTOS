@@ -2,8 +2,8 @@
 
 本工程在 STM32F446 的 USB OTG FS 上集成 CherryUSB 设备栈。默认设备同时提供 CDC ACM 字节流、厂商自定义 HID 报告和 MSC RAM 盘。三个类共享控制端点 EP0 和同一 USB 地址，CDC 与 HID 各自维护收发缓冲与同步对象。设备连接使用目标 MCU 的 USB D+/D−。开发板的 ST-LINK 调试口和它提供的虚拟串口分别承担烧录和日志采集。
 
-- 应用接口声明和配置默认值在 [rtos_usb.h](../../RTOS/Core/Inc/rtos_usb.h) 与 [rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。
-- 设备描述符及 CDC/HID 在 [rtos_usb_device.c](../../RTOS/USB/rtos_usb_device.c)。USB OSAL 和 RAM 盘分别在 [rtos_usb_osal.c](../../RTOS/USB/rtos_usb_osal.c) 与 [rtos_usb_msc.c](../../RTOS/USB/rtos_usb_msc.c)。
+- 应用接口声明和配置默认值在 [rtos_usb.h](../../BitRTOS/Core/Inc/rtos_usb.h) 与 [rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。
+- 设备描述符及 CDC/HID 在 [rtos_usb_device.c](../../BitRTOS/USB/rtos_usb_device.c)。USB OSAL 和 RAM 盘分别在 [rtos_usb_osal.c](../../BitRTOS/USB/rtos_usb_osal.c) 与 [rtos_usb_msc.c](../../BitRTOS/USB/rtos_usb_msc.c)。
 - 配置、调用上下文和返回码可按符号查阅 [USB 逐项契约](../ai/contracts_services_usb.md#usb逐项契约)、[CherryUSB OSAL](../ai/contracts_services_usb.md#cherryusb-osal桥接补充契约) 与 [驱动及介质回调](../ai/contracts_services_usb.md#usb驱动和介质回调补充)。
 
 ## 选择主机与 MCU 之间的数据通道
@@ -14,13 +14,13 @@
 | 自定义 HID | 上位机轮询的状态、按键或长度固定的命令 | 定义报告版本、序号、有效载荷长度和应答。默认只有一个未读 OUT 报告槽。 |
 | MSC | 让主机将设备作为可读写的块存储访问 | 定义介质所有权、读写权限、缓存刷写和安全退出方式。默认介质是易失 RAM。 |
 
-第一次接入时，先通过板载 ST-LINK 虚拟串口输出 USB 初始化状态，再把第二条数据链路接到目标 MCU 的 USB 接口。宿主机应能看到一个复合 USB 设备。默认描述符使用 VID `0x0483`、PID `0x5740`，CDC 控制与数据各占一个接口，MSC 和 HID 各占一个接口。可以先只打开 CDC，验证主机枚举和业务收发，再按产品行为接入 HID、MSC。移植时按照本页的构建裁剪步骤进行，禁用 MSC 后 HID 接口编号会从 3 变为 2，主机脚本应按实际描述符选择接口。描述符见 [rtos_usb_device.c](../../RTOS/USB/rtos_usb_device.c)。
+第一次接入时，先通过板载 ST-LINK 虚拟串口输出 USB 初始化状态，再把第二条数据链路接到目标 MCU 的 USB 接口。宿主机应能看到一个复合 USB 设备。默认描述符使用 VID `0x0483`、PID `0x5740`，CDC 控制与数据各占一个接口，MSC 和 HID 各占一个接口。可以先只打开 CDC，验证主机枚举和业务收发，再按产品行为接入 HID、MSC。移植时按照本页的构建裁剪步骤进行，禁用 MSC 后 HID 接口编号会从 3 变为 2，主机脚本应按实际描述符选择接口。描述符见 [rtos_usb_device.c](../../BitRTOS/USB/rtos_usb_device.c)。
 
 ## 注册、枚举与运行路径
 
 1. 启动代码完成系统时钟和基础外设初始化，再调用 `rtos_init()`。在启动上下文依次调用 `rtos_usb_init()` 和 `rtos_usb_cdc_init(0U, (uintptr_t)USB_OTG_FS)`，检查两个返回值。先完成 USB 初始化，再发布依赖 USB 的任务并启动调度器。F446 启动流程见 [main.c](../../Core/Src/main.c)。
 2. `rtos_usb_init()` 清理静态对象池与 IRQ 映射并初始化 USB 专用内存池。`rtos_usb_cdc_init()` 创建接收信号量、发送完成信号量和发送互斥锁，注册设备与配置描述符、类接口和各数据端点回调。默认复合设备使用 4 个信号量、2 个互斥锁、1 个 MSC 队列和 1 个 MSC 线程。
-3. CherryUSB 启动 DWC2 控制器并经 `HAL_PCD_MspInit()` 配置 MCU 板级资源。任何启动资源耗尽先回收本次创建的资源，控制器启动失败时执行反初始化。MSC 的服务任务在队列释放之前停止。重复初始化返回 `RTOS_ERR_ALREADY`。
+3. CherryUSB 经 `HAL_PCD_MspInit()` 配置 MCU 板级资源。DWC2 按顺序完成复位、切换到设备模式、清空 TX 和 RX FIFO，最后使能控制器全局中断并解除软断开。上述步骤中首个出错的操作立即中止启动，设备层反初始化并回收资源。MSC 的服务任务在队列释放之前停止。成功后重复初始化返回 `RTOS_ERR_ALREADY`。
 4. 主机复位总线后，DWC2 和设备核心准备 EP0，处理描述符、地址及配置请求。主机选择有效配置时，核心打开各数据端点，MSC 开始接收命令块，CDC/HID 提交首个 OUT 读，连接状态变为真。选择配置值 0 时关闭非控制端点，结束当前会话并保留 EP0。再次选择有效配置时按新的会话重建传输状态，重复选择同一配置值也会重开数据端点。
 5. OUT 传输由主机发起，USB IRQ 将数据交给类处理并通知任务。IN 传输由任务或类处理提交，主机读取完成后由 USB IRQ 通知。默认 EP0 请求在 USB IRQ 中处理。MSC 通过单独任务执行扇区读写和分块传输处理。
 
@@ -36,11 +36,11 @@
 | 主机复位、取消配置或重配置 | 内部会话序号更新，旧等待退出，端点随当前配置重建 | 在业务会话重建后重新握手。按协议丢弃陈旧分片，记录和去重超时前已提交的命令。 |
 | 设备独立供电时拔线 | F446 路径可能收不到断开事件，已配置标志可能继续保持 | 用有界的收发等待及无应答退出，若产品必须检测物理连接，另验证板级 VBUS 状态源。 |
 
-初始化要有单一的责任者。若返回 `RTOS_ERR_NO_MEM`，先核对 OSAL 静态槽位，增加通用 RTOS 堆不会增加这些槽位。若收到 `RTOS_ERR_ALREADY`，沿启动路径检查重复初始化。只有成功完成初始化的总线才应发布给 CDC/HID 应用任务。设备核心的配置状态与类封装的会话更新分别见 [usbd_core.c](../../RTOS/lib/third/CherryUSB/core/usbd_core.c) 和 [rtos_usb_device.c](../../RTOS/USB/rtos_usb_device.c)。
+初始化要有单一的责任者。若返回 `RTOS_ERR_NO_MEM`，先核对 OSAL 静态槽位，增加通用 RTOS 堆不会增加这些槽位。若收到 `RTOS_ERR_ALREADY`，沿启动路径检查重复初始化。只有成功完成初始化的总线才应发布给 CDC/HID 应用任务。设备核心的配置状态与类封装的会话更新分别见 [usbd_core.c](../../BitRTOS/lib/third/CherryUSB/core/usbd_core.c) 和 [rtos_usb_device.c](../../BitRTOS/USB/rtos_usb_device.c)。
 
 ### F446 引脚、中断与 FIFO
 
-板级 `HAL_PCD_MspInit()` 选择 PLLQ 提供 48 MHz USB 时钟，配置 `PA11` 为 DM、`PA12` 为 DP，并以抢占优先级 6、中断子优先级 0 启用 `OTG_FS_IRQn`。`usb_glue_st.c` 注册 `USBD_IRQHandler` 及总线号，并提供 `OTG_FS_IRQHandler`。STM32 的 `HAL_NVIC_SetPriority()` 接受逻辑优先级 6。内核的 `RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY` 存储编码值 `0x50`，表示默认允许逻辑优先级 5～15 的 IRQ 调用受保护的 RTOS API。配置与代码见 [usb_otg.c](../../Core/Src/usb_otg.c)、[ST glue](../../RTOS/lib/third/CherryUSB/port/dwc2/usb_glue_st.c) 和 [BASEPRI 配置](../../RTOS/Core/Inc/rtos_config.h)。
+板级 `HAL_PCD_MspInit()` 选择 PLLQ 提供 48 MHz USB 时钟，配置 `PA11` 为 DM、`PA12` 为 DP，并以抢占优先级 6、中断子优先级 0 启用 `OTG_FS_IRQn`。`usb_glue_st.c` 注册 `USBD_IRQHandler` 及总线号，并提供 `OTG_FS_IRQHandler`。STM32 的 `HAL_NVIC_SetPriority()` 接受逻辑优先级 6。内核的 `RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY` 存储编码值 `0x50`，表示默认允许逻辑优先级 5～15 的 IRQ 调用受保护的 RTOS API。配置与代码见 [usb_otg.c](../../Core/Src/usb_otg.c)、[ST glue](../../BitRTOS/lib/third/CherryUSB/port/dwc2/usb_glue_st.c) 和 [BASEPRI 配置](../../BitRTOS/Core/Inc/rtos_config.h)。
 
 F446 的 USB 配置由 CherryUSB DWC2 持有。集成时跳过 `MX_USB_OTG_FS_PCD_Init()` / `HAL_PCD_Init()`，只通过 glue 复用 HAL 的 MSP 层。成功建立 IRQ 映射后使能对应向量，向量到控制器的路径采用一次分发。若替换 ST glue，可在合法的自定义 IRQ 向量中调用 `rtos_usb_cdc_isr(busid)`，或将自定义回调注册到 `rtos_usb_register_isr()` 并从向量调用 `rtos_usb_irq_dispatch()`。
 
@@ -81,13 +81,15 @@ F446 的 USB 配置由 CherryUSB DWC2 持有。集成时跳过 `MX_USB_OTG_FS_PC
 
 **接收路径。** OUT 回调将端点缓冲写入环，按需要在物理折返点拆成两段复制，随后重新提交 OUT。默认环容量 512 字节，其中保留一个位置区分满和空，最多缓存 511 字节。超出可用容量的部分丢弃，并在内部计数。二次幂容量使用计数掩码定位，其他容量使用有界物理位置。读者按字节流消费，多个读者竞争同一份数据。需要保持消息边界的协议可以让一个任务完成帧解析，再以队列分派完整消息。
 
-**虚拟串口设置。** CherryUSB 提供 line coding、DTR、RTS 和 break 等弱回调。默认的 line coding 查询返回 2,000,000 bit/s、8 数据位、无校验、1 停止位，设置与控制线回调为空实现。主机设置的逻辑串口速率不会改变 USB Bulk 传输速率。应用若需控制线通知或桥接实际 UART，应实现自己的回调并遵守 EP0 中断上下文约束。入口见 [CDC 类实现](../../RTOS/lib/third/CherryUSB/class/cdc/usbd_cdc_acm.c)。
+**多个读者。** 两个任务都阻塞等待读取一个字节时，主机一次送来两个字节即可让它们依次读取。OUT 回调只通知一个等待者，读者取走部分数据后会通知下一位等待者。信号量只提示检查接收环，多次通知可以合并。读空或 `rtos_usb_cdc_flush_rx()` 会清除多余通知。flush 保留正在等待的读者，后续新数据仍可唤醒它们。任务间没有独立副本，也不保证轮流获数。不要在读者刚被唤醒、尚未消费时强制挂起或删除它，否则接力可能延后至下一次收包或其他读操作。
+
+**虚拟串口设置。** CherryUSB 提供 line coding、DTR、RTS 和 break 等弱回调。默认的 line coding 查询返回 2,000,000 bit/s、8 数据位、无校验、1 停止位，设置与控制线回调为空实现。主机设置的逻辑串口速率不会改变 USB Bulk 传输速率。应用若需控制线通知或桥接实际 UART，应实现自己的回调并遵守 EP0 中断上下文约束。入口见 [CDC 类实现](../../BitRTOS/lib/third/CherryUSB/class/cdc/usbd_cdc_acm.c)。
 
 **发送路径。** 每总线一个 CDC TX 互斥锁，单次调用持锁分块。发送数据按默认 512 字节上限复制到内部端点缓冲。回调对长度为最大包长整数倍的非零传输提交 ZLP，收到 ZLP 完成后才确认该块。若驱动拒绝提交 ZLP，本块退出等待，返回值只包含此前已完成的块。总超时覆盖互斥锁、旧传输和本轮所有分块。返回后允许复用 `data`，超时前已提交的当前块仍可能到达主机。业务上的去重和恰好一次语义可由帧序列号与确认协议处理。
 
 **会话边界。** 总线复位、取消配置、重配置和断开为独立的会话变化。读任务等待前在同一临界区校验会话并登记信号量等待，变化后旧读者退出，旧写者也无法向新会话提交传输。总线复位和取消配置清除旧 CDC 环数据。收到控制器上报的断开事件时，断开后的新读调用仍能消费已经入环的 CDC 字节。HID 待收报告在上述事件到来时清除。
 
-F446 FS 配置强制 B-session 为有效，当前 DWC2 IRQ 处理未把会话结束上报为 `USBD_EVENT_DISCONNECTED`。设备独立供电、主机拔线时，应用不能依赖该事件立即取消永久等待。应用可选有限超时或独立的板级 VBUS 状态源。USB 总线挂起有正常的主机休眠用途，应与物理拔线区分。源码见 [DWC2 IRQ](../../RTOS/lib/third/CherryUSB/port/dwc2/usb_dc_dwc2.c) 与 [F446 PHY 配置](../../RTOS/lib/third/CherryUSB/port/dwc2/usb_glue_st.c)。
+F446 FS 配置强制 B-session 为有效，当前 DWC2 IRQ 处理未把会话结束上报为 `USBD_EVENT_DISCONNECTED`。设备独立供电、主机拔线时，应用不能依赖该事件立即取消永久等待。应用可选有限超时或独立的板级 VBUS 状态源。USB 总线挂起有正常的主机休眠用途，应与物理拔线区分。源码见 [DWC2 IRQ](../../BitRTOS/lib/third/CherryUSB/port/dwc2/usb_dc_dwc2.c) 与 [F446 PHY 配置](../../BitRTOS/lib/third/CherryUSB/port/dwc2/usb_glue_st.c)。
 
 下面的服务代码在 USB 已初始化的任务中运行。接收量与本轮完成发送量都用返回值传递，调用者可根据业务协议决定如何记录、丢弃或确认一帧。
 
@@ -121,7 +123,7 @@ int usb_echo_once(void)
 
 默认报告描述符声明固定 64 字节 Input 和 Output 报告，使用厂商自定义 Usage Page。推荐发送完整 64 字节报告并在应用协议内标记有效载荷长度。`rtos_usb_hid_write(busid, data, len, timeout_ms)` 仅在任务上下文发送，单次最多 64 字节，成功返回完成字节数，超时或失败返回 0。已提交的报告在超时后仍可能到达主机。`rtos_usb_hid_read(busid, buf, len, timeout_ms)` 从单槽复制一个待收报告；只传入较小的缓冲时，复制前缀并消费整份报告。上一份仍待读时，后续报告会被丢弃。需要无损消息的应用应在主机与设备之间设计流控和确认。关闭 HID 后两接口固定返回 0。
 
-读取单槽的数据来自 HID 中断 OUT 端点。CherryUSB 的 EP0 `SET_REPORT` 由独立的弱回调处理，默认忽略数据，`GET_REPORT` 默认返回一个 0 字节值。需要控制端点报告的应用要自行实现这两个回调。入口见 [HID 类实现](../../RTOS/lib/third/CherryUSB/class/hid/usbd_hid.c)。
+读取单槽的数据来自 HID 中断 OUT 端点。CherryUSB 的 EP0 `SET_REPORT` 由独立的弱回调处理，默认忽略数据，`GET_REPORT` 默认返回一个 0 字节值。需要控制端点报告的应用要自行实现这两个回调。入口见 [HID 类实现](../../BitRTOS/lib/third/CherryUSB/class/hid/usbd_hid.c)。
 
 ### MSC 介质
 
@@ -154,11 +156,12 @@ int usb_echo_once(void)
 
 ## 构建与裁剪
 
-1. 在 IDE 或构建脚本中纳入 `RTOS/USB` 的实现与 CherryUSB 的 `core/usbd_core.c`、CDC ACM、选用的 HID/MSC 类和对应控制器移植文件。DWC2/ST 需要 `port/dwc2/usb_dc_dwc2.c` 和 `port/dwc2/usb_glue_st.c`。把 RTOS 公共头、私有头、CherryUSB `common`、`core` 和对应类/移植层纳入头文件路径。工程的 `.cproject` 与 [usb_config.h](../../RTOS/Core/Inc/usb_config.h) 给出实际配置。
-2. 从 `rtos_usb_osal.c` 链接所有 `usb_osal_*` 定义，每种 OSAL 函数只保留一个实现。`RTOS_CONFIG_USE_USB=0` 时 RTOS 的三个 USB 实现编译为空，应用同时裁掉 CherryUSB 源文件和板级调用。公共便利接口有部分空桩宏，`rtos_usb_init()` 的空桩会返回 `RTOS_OK`。留意宏参数可能不求值。
-3. 用 `RTOS_CONFIG_USB_USE_HID` 和 `RTOS_CONFIG_USB_USE_MSC` 分别裁剪类，CDC 为当前预置设备的基础。`RTOS_CONFIG_USB_DEVICE_MODE` 可供调用者做条件编译，真正裁掉设备封装仍需 `RTOS_CONFIG_USE_USB` 和构建源清单配合。当前仓库提供设备集成，`RTOS_CONFIG_USB_HOST_MODE` 只提供相关参数，不能单独组成完整主机栈。维持默认 `CONFIG_USBDEV_MAX_BUS=1` 和关闭 EP0 线程选项，针对新配置另做控制传输和资源失败的验证。
+1. 在 IDE 或构建脚本中纳入 `BitRTOS/USB` 的实现与 CherryUSB 的 `core/usbd_core.c`、CDC ACM、选用的 HID/MSC 类和对应控制器移植文件。DWC2/ST 需要 `port/dwc2/usb_dc_dwc2.c` 和 `port/dwc2/usb_glue_st.c`。把 RTOS 公共头、私有头、CherryUSB `common`、`core` 和对应类/移植层纳入头文件路径。工程的 `.cproject` 与 [usb_config.h](../../BitRTOS/Core/Inc/usb_config.h) 给出实际配置。
+2. 从 `rtos_usb_osal.c` 链接所有 `usb_osal_*` 定义，每种 OSAL 函数只保留一个实现。统一设置 `RTOS_CONFIG_USE_USB=0` 后全量重编，仓库内的适配层、CherryUSB 实现和 F446 示例 USB 任务一同关闭。此时可独立包含 `rtos_usb.h`。部分便利接口由不求值实参的空桩宏提供，`rtos_usb_init()` 返回 `RTOS_OK`，不能用于探测 USB 能力。MSC 统计接口仍会对非空输出写 0。
+3. 选择 `RTOS_CONFIG_PROFILE=RTOS_PROFILE_CDC` 可保留 CDC 并默认关闭 HID、MSC。也可用 `RTOS_CONFIG_USB_USE_HID`、`RTOS_CONFIG_USB_USE_MSC` 单独选择类，F446 示例只为启用的类创建任务。`RTOS_CONFIG_USB_DEVICE_MODE` 供调用者做条件编译，关闭整个设备层应使用 `RTOS_CONFIG_USE_USB`。当前仓库提供设备集成，`RTOS_CONFIG_USB_HOST_MODE` 只提供相关参数，不能单独组成完整主机栈。维持默认 `CONFIG_USBDEV_MAX_BUS=1` 和关闭 EP0 线程选项，针对新配置另做控制传输和资源失败的验证。
 4. 在链接映射中核对对象池、端点缓冲、线程栈和介质大小。默认 USB OSAL 分配 8 个信号量、8 个互斥锁、4 个队列、4 个线程和 8 个定时器槽。队列缓冲每槽预留 16 个 `uintptr_t`，线程每槽预留 512 个 32 位栈字。8 KiB USB 内存分为 64 个 64 字节块与 8 个 512 字节块。实际 RAM 还包括对象元数据、描述符使用的请求缓冲和 32 KiB RAM 盘。
-5. 移植或发布产品时核对 VID/PID 的分配权限和主机驱动匹配，按需覆盖 `RTOS_CONFIG_USB_VID`、`RTOS_CONFIG_USB_PID`。高速设备需要对应 PHY、时钟和端点/FIFO 布局，单独打开 `CONFIG_USB_HS` 不足以完成平台移植。默认日志经 `CONFIG_USB_PRINTF` 调 `printf`，生产配置应监控或限制 IRQ 路径的日志耗时。
+5. `RTOS_CONFIG_USB_THREAD_STACK_SIZE` 按 32 位字计，低于 `RTOS_CONFIG_MINIMAL_STACK_SIZE` 时编译报错。只保留 CDC 也会预留 USB 通用对象池，修改线程数量或栈大小后应核对链接映射和实际栈水位。
+6. 移植或发布产品时核对 VID/PID 的分配权限和主机驱动匹配，按需覆盖 `RTOS_CONFIG_USB_VID`、`RTOS_CONFIG_USB_PID`。高速设备需要对应 PHY、时钟和端点/FIFO 布局，单独打开 `CONFIG_USB_HS` 不足以完成平台移植。默认日志经 `CONFIG_USB_PRINTF` 调 `printf`，生产配置应监控或限制 IRQ 路径的日志耗时。
 
 ## 排查 USB 问题
 

@@ -9,11 +9,11 @@
 - `osal-adapter`、`third-party-bridge` 用于组件适配。
 - 其余分类包含内核协作、处理器端口、观测、配置或测试入口。其契约说明允许的调用角色。
 
-公共类型和对象式配置常量见 [rtos_types.h](../../RTOS/Core/Inc/rtos_types.h)、[rtos_config.h](../../RTOS/Core/Inc/rtos_config.h) 及 [usb_config.h](../../RTOS/Core/Inc/usb_config.h)。表中 CherryUSB 项目限于与此 RTOS 对接的接口。
+公共类型和对象式配置常量见 [rtos_types.h](../../BitRTOS/Core/Inc/rtos_types.h)、[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h) 及 [usb_config.h](../../BitRTOS/Core/Inc/usb_config.h)。表中 CherryUSB 项目限于与此 RTOS 对接的接口。
 
 ## 内核入口
 
-头文件 [rtos.h](../../RTOS/Core/Inc/rtos.h)。
+头文件 [rtos.h](../../BitRTOS/Core/Inc/rtos.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -23,7 +23,7 @@
 
 ## 任务与任务通知
 
-头文件 [rtos_task.h](../../RTOS/Core/Inc/rtos_task.h)。
+头文件 [rtos_task.h](../../BitRTOS/Core/Inc/rtos_task.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -32,6 +32,8 @@
 | [`rtos_idle_task`](../ai/contracts_kernel.md#api-rtos_idle_task) | `internal_export` |
 | [`rtos_stack_overflow_hook`](../ai/contracts_kernel.md#api-rtos_stack_overflow_hook) | `weak_hook` |
 | [`rtos_task_create`](../ai/contracts_kernel.md#api-rtos_task_create) | `application` |
+| [`rtos_task_get_id`](../ai/contracts_kernel.md#api-rtos_task_get_id) | `application` |
+| [`rtos_task_check_exit`](../ai/contracts_kernel.md#api-rtos_task_check_exit) | `application` |
 | [`rtos_task_create_static`](../ai/contracts_kernel.md#api-rtos_task_create_static) | `application` |
 | [`rtos_task_delay`](../ai/contracts_kernel.md#api-rtos_task_delay) | `application` |
 | [`rtos_task_delay_until`](../ai/contracts_kernel.md#api-rtos_task_delay_until) | `application` |
@@ -48,7 +50,7 @@
 
 ## 调度、Tick 和内核协作
 
-头文件 [rtos_sched.h](../../RTOS/Core/Inc/rtos_sched.h)。
+头文件 [rtos_sched.h](../../BitRTOS/Core/Inc/rtos_sched.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -70,7 +72,7 @@
 
 ## CPU 端口、异常与底层观测
 
-头文件 [rtos_port.h](../../RTOS/Core/Inc/rtos_port.h)。
+头文件 [rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -108,7 +110,7 @@
 
 ## 信号量
 
-头文件 [rtos_sem.h](../../RTOS/Core/Inc/rtos_sem.h)。
+头文件 [rtos_sem.h](../../BitRTOS/Core/Inc/rtos_sem.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -120,7 +122,7 @@
 
 ## 互斥量
 
-头文件 [rtos_mutex.h](../../RTOS/Core/Inc/rtos_mutex.h)。
+头文件 [rtos_mutex.h](../../BitRTOS/Core/Inc/rtos_mutex.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -131,7 +133,7 @@
 
 ## 消息队列
 
-头文件 [rtos_queue.h](../../RTOS/Core/Inc/rtos_queue.h)。
+头文件 [rtos_queue.h](../../BitRTOS/Core/Inc/rtos_queue.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -144,7 +146,7 @@
 
 ## 事件组
 
-头文件 [rtos_event.h](../../RTOS/Core/Inc/rtos_event.h)。
+头文件 [rtos_event.h](../../BitRTOS/Core/Inc/rtos_event.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -157,7 +159,7 @@
 
 ## 通用堆
 
-头文件 [rtos_heap.h](../../RTOS/Core/Inc/rtos_heap.h)。
+头文件 [rtos_heap.h](../../BitRTOS/Core/Inc/rtos_heap.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -171,7 +173,7 @@
 
 ## 固定块内存池
 
-头文件 [rtos_mem.h](../../RTOS/Core/Inc/rtos_mem.h)。
+头文件 [rtos_mem.h](../../BitRTOS/Core/Inc/rtos_mem.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -179,10 +181,11 @@
 | [`rtos_mempool_free`](../ai/contracts_ipc_memory.md#api-rtos_mempool_free) | `public` |
 | [`rtos_mempool_get_free`](../ai/contracts_ipc_memory.md#api-rtos_mempool_get_free) | `public` |
 | [`rtos_mempool_init`](../ai/contracts_ipc_memory.md#api-rtos_mempool_init) | `public` |
+| [`rtos_mempool_init_indexed`](../ai/contracts_ipc_memory.md#api-rtos_mempool_init_indexed) | `public` |
 
 ## 软件定时器
 
-头文件 [rtos_timer.h](../../RTOS/Core/Inc/rtos_timer.h)。
+头文件 [rtos_timer.h](../../BitRTOS/Core/Inc/rtos_timer.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -192,16 +195,30 @@
 | [`rtos_timer_init`](../ai/contracts_services_usb.md#api-rtos_timer_init) | `initialization-internal` |
 | [`rtos_timer_service_task`](../ai/contracts_services_usb.md#api-rtos_timer_service_task) | `internal-task-entry` |
 | [`rtos_timer_start`](../ai/contracts_services_usb.md#api-rtos_timer_start) | `application` |
+| [`rtos_timer_start_at`](../ai/contracts_services_usb.md#api-rtos_timer_start_at) | `application` |
+| [`rtos_timer_fence_submit`](../ai/contracts_services_usb.md#api-rtos_timer_fence_submit) | `application` |
+| [`rtos_timer_fence_poll`](../ai/contracts_services_usb.md#api-rtos_timer_fence_poll) | `application` |
 | [`rtos_timer_stop`](../ai/contracts_services_usb.md#api-rtos_timer_stop) | `application` |
+
+## 业务进度看门狗
+
+头文件 [rtos_watchdog.h](../../BitRTOS/Core/Inc/rtos_watchdog.h)。
+
+| 符号 | 分类 |
+|---|---|
+| [`rtos_watchdog_init`](../ai/contracts_services_usb.md#api-rtos_watchdog_init) | `application` |
+| [`rtos_watchdog_progress`](../ai/contracts_services_usb.md#api-rtos_watchdog_progress) | `application` |
+| [`rtos_watchdog_check`](../ai/contracts_services_usb.md#api-rtos_watchdog_check) | `application` |
 
 ## 性能与资源观测
 
-头文件 [rtos_perf.h](../../RTOS/Core/Inc/rtos_perf.h)。
+头文件 [rtos_perf.h](../../BitRTOS/Core/Inc/rtos_perf.h)。
 
 | 符号 | 分类 |
 |---|---|
 | [`rtos_perf_cycles_to_us`](../ai/contracts_services_usb.md#api-rtos_perf_cycles_to_us) | `internal-timing` |
 | [`rtos_perf_get_all_tasks`](../ai/contracts_services_usb.md#api-rtos_perf_get_all_tasks) | `application` |
+| [`rtos_perf_get_all_tasks_basic`](../ai/contracts_services_usb.md#api-rtos_perf_get_all_tasks_basic) | `application` |
 | [`rtos_perf_get_cpu_usage`](../ai/contracts_services_usb.md#api-rtos_perf_get_cpu_usage) | `application` |
 | [`rtos_perf_get_cycles`](../ai/contracts_services_usb.md#api-rtos_perf_get_cycles) | `internal-timing` |
 | [`rtos_perf_get_memory`](../ai/contracts_services_usb.md#api-rtos_perf_get_memory) | `application` |
@@ -222,7 +239,7 @@
 
 ## USB 设备、适配与回调
 
-头文件 [rtos_usb.h](../../RTOS/Core/Inc/rtos_usb.h)。
+头文件 [rtos_usb.h](../../BitRTOS/Core/Inc/rtos_usb.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -267,7 +284,7 @@
 
 ## 内核配置函数式宏
 
-头文件 [rtos_config.h](../../RTOS/Core/Inc/rtos_config.h)。
+头文件 [rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -277,7 +294,7 @@
 
 ## USB 配置函数式宏
 
-头文件 [usb_config.h](../../RTOS/Core/Inc/usb_config.h)。
+头文件 [usb_config.h](../../BitRTOS/Core/Inc/usb_config.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -285,7 +302,7 @@
 
 ## CherryUSB OSAL 桥接
 
-头文件 [usb_osal.h](../../RTOS/lib/third/CherryUSB/common/usb_osal.h)。
+头文件 [usb_osal.h](../../BitRTOS/lib/third/CherryUSB/common/usb_osal.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -318,7 +335,7 @@
 
 ## MSC 介质回调
 
-头文件 [usbd_msc.h](../../RTOS/lib/third/CherryUSB/class/msc/usbd_msc.h)。
+头文件 [usbd_msc.h](../../BitRTOS/lib/third/CherryUSB/class/msc/usbd_msc.h)。
 
 | 符号 | 分类 |
 |---|---|
@@ -328,7 +345,7 @@
 
 ## DWC2 端口参数回调
 
-头文件 [usb_dwc2_param.h](../../RTOS/lib/third/CherryUSB/port/dwc2/usb_dwc2_param.h)。
+头文件 [usb_dwc2_param.h](../../BitRTOS/lib/third/CherryUSB/port/dwc2/usb_dwc2_param.h)。
 
 | 符号 | 分类 |
 |---|---|

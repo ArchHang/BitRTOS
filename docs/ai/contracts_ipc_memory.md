@@ -1,8 +1,8 @@
 # IPC与内存公共API契约
 
 基准：`87bfbe4a6efc50f9b828128c713a1b5af2900ef8`，STM32F446RE、32位Cortex-M4F。
-本页32项函数逐项对照六个公共头文件及六个实现，并核对共用等待、任务登记和调度路径。
-函数名是检索主键；每个`api-函数名`锚点对应一项契约。原型来自头文件，行为来自本基线实现。
+本页逐项对照六个公共头文件及六个实现，并核对共用等待、任务登记和调度路径。
+函数名是检索主键，每个`api-函数名`锚点对应一项契约。基准标记首次审阅，行为随源码更新。
 通用入口见[AI项目说明](README.md)。本页属于源码审阅，不把文档或编译成功当成运行验证。
 
 ## 公共调用约定
@@ -20,7 +20,7 @@
 
 `rtos_sem_t` 保存令牌计数、上限、有序等待链及观测位图；`rtos_mutex_t` 保存 owner、递归计数和等待链；
 `rtos_queue_t`保存用户缓存、固定item_size、capacity、环形索引及两条等待链；
-`rtos_event_t`保存事件位和等待链；`rtos_mempool_t`保存块范围、块长、空闲链及计数。
+`rtos_event_t`保存事件位和等待链。`rtos_mempool_t`保存块范围、块长、空闲链、计数和可选占用位图指针。
 这些字段可供受控调试解释，不是应用可自由写入的扩展协议。
 
 | 宏/类型 | 当前含义 |
@@ -34,7 +34,7 @@ mode只接受bit0和bit24。事件数据与mode是不同字段，不把RTOS_EVEN
 
 ## 信号量
 
-来源：[rtos_sem.h](../../RTOS/Core/Inc/rtos_sem.h)、[rtos_sem.c](../../RTOS/IPC/rtos_sem.c)。
+来源：[rtos_sem.h](../../BitRTOS/Core/Inc/rtos_sem.h)、[rtos_sem.c](../../BitRTOS/IPC/rtos_sem.c)。
 
 <a id="api-rtos_sem_init"></a>
 
@@ -107,7 +107,7 @@ rtos_status_t rtos_sem_deinit(rtos_sem_t *sem);
 
 ## 互斥锁
 
-来源：[rtos_mutex.h](../../RTOS/Core/Inc/rtos_mutex.h)、[rtos_mutex.c](../../RTOS/IPC/rtos_mutex.c)。
+来源：[rtos_mutex.h](../../BitRTOS/Core/Inc/rtos_mutex.h)、[rtos_mutex.c](../../BitRTOS/IPC/rtos_mutex.c)。
 
 <a id="api-rtos_mutex_init"></a>
 
@@ -132,7 +132,7 @@ rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout);
 ```
 
 - **参数**：mutex已初始化且有效；timeout为tick。
-- **上下文/阻塞**：仅实际已有当前TCB的任务。任何ISR即使RTOS_NO_WAIT也由运行时返回RTOS_ERR_ISR。启动阶段无当前任务时禁止取锁；实现没有对current_tcb==NULL的独立拒绝，空闲路径甚至可能返回RTOS_OK并留下owner=NULL，不能将禁止约束当作运行时报错保证。竞争且非零等待可阻塞。
+- 仅有当前 TCB 的任务可取锁。已初始化对象在 ISR 中返回 `RTOS_ERR_ISR`，即使零等待也如此。启动阶段无当前任务时返回 `RTOS_ERR_SCHED`，不写 owner 和递归计数。竞争且非零等待时可阻塞。
 - **返回**：RTOS_OK；NULL为RTOS_ERR_NULL；未初始化为RTOS_ERR_PARAM；ISR为RTOS_ERR_ISR；递归数UINT32_MAX时再次take为RTOS_ERR_OVERFLOW；他人持锁且RTOS_NO_WAIT/超时为RTOS_ERR_TIMEOUT；需阻塞但条件不允许为RTOS_ERR_SCHED；销毁撤销等待或未确认交接、挂起中止仍登记的等待时为RTOS_ERR_DELETED。
 - **状态/失败**：空闲时owner设当前任务、递归数1；自身持有时递归数加一。竞争时登记依赖并求传递优先级继承。give在唤醒的任务可运行前保留owner，阻塞的take恢复后在内核临界区确认交接。成功确认后任务可以访问受保护资源。溢出保持原所有权/计数。
 - **限制**：继承不解除锁顺序死锁。删除持有任务可触发锁转交，但不保证被保护业务数据已经恢复一致；需业务设计恢复协议。
@@ -147,7 +147,7 @@ rtos_status_t rtos_mutex_give(rtos_mutex_t *mutex);
 
 - **参数**：mutex已初始化，当前任务是owner且递归数>0。
 - **上下文/阻塞**：仅实际任务；任何ISR运行时返回RTOS_ERR_ISR，不等待。
-- **返回**：RTOS_OK；NULL为RTOS_ERR_NULL；未初始化、非owner或递归数0为RTOS_ERR_PARAM；ISR为RTOS_ERR_ISR。
+- 成功返回 `RTOS_OK`。NULL、未初始化对象分别返回 `RTOS_ERR_NULL`、`RTOS_ERR_PARAM`。对已初始化对象，ISR 返回 `RTOS_ERR_ISR`，无当前任务返回 `RTOS_ERR_SCHED`，非 owner 或递归数为零返回 `RTOS_ERR_PARAM`。
 - **状态/失败**：递归数减一；大于0继续持锁。归零且无等待者时直接清除owner和交接标记，保持其他锁带来的继承。归零且有等待者时，在同一临界区转交owner、设递归数1、标记交接待确认，并重算继承及调度候选。普通拒绝不改变锁。
 - **限制**：最后一次give可使高优先级任务先运行；调用方不能把give之后的数据访问仍当作受该锁保护。
 
@@ -167,7 +167,7 @@ rtos_status_t rtos_mutex_deinit(rtos_mutex_t *mutex);
 
 ## 消息队列
 
-来源：[rtos_queue.h](../../RTOS/Core/Inc/rtos_queue.h)、[rtos_queue.c](../../RTOS/IPC/rtos_queue.c)。
+来源：[rtos_queue.h](../../BitRTOS/Core/Inc/rtos_queue.h)、[rtos_queue.c](../../BitRTOS/IPC/rtos_queue.c)。
 
 <a id="api-rtos_queue_init"></a>
 
@@ -253,7 +253,7 @@ rtos_status_t rtos_queue_deinit(rtos_queue_t *queue);
 
 ## 事件组
 
-来源：[rtos_event.h](../../RTOS/Core/Inc/rtos_event.h)、[rtos_event.c](../../RTOS/IPC/rtos_event.c)。
+来源：[rtos_event.h](../../BitRTOS/Core/Inc/rtos_event.h)、[rtos_event.c](../../BitRTOS/IPC/rtos_event.c)。
 
 <a id="api-rtos_event_init"></a>
 
@@ -339,7 +339,7 @@ rtos_status_t rtos_event_deinit(rtos_event_t *event);
 
 ## 固定块池
 
-来源：[rtos_mem.h](../../RTOS/Core/Inc/rtos_mem.h)、[rtos_mempool.c](../../RTOS/Memory/rtos_mempool.c)。
+来源：[rtos_mem.h](../../BitRTOS/Core/Inc/rtos_mem.h)、[rtos_mempool.c](../../BitRTOS/Memory/rtos_mempool.c)。
 
 <a id="api-rtos_mempool_init"></a>
 
@@ -355,6 +355,20 @@ rtos_status_t rtos_mempool_init(rtos_mempool_t *pool, void *base, uint32_t block
 - **状态**：先取block_size与节点大小的较大值，再向上舍入至节点对齐边界，确保每块均可写入空闲链指针。初始化建立空闲链，不清所有payload。随后尝试登记性能表，登记满仍返回RTOS_OK。
 - **寿命/限制**：不验证调用方实际提供的容量。可把描述符和缓存放在同一结构体的不同成员中，确保舍入后的写入范围不重叠。活跃池重init无BUSY守卫，不安全。没有deinit/unregister；启用性能监视时，pool控制块须存活至相关登记已清除，例如受控重新初始化perf。不能在函数栈上临时创建后遗留登记。
 
+<a id="api-rtos_mempool_init_indexed"></a>
+
+### rtos_mempool_init_indexed
+
+```c
+rtos_status_t rtos_mempool_init_indexed(rtos_mempool_t *pool, void *base, uint32_t block_size, uint32_t block_count, const rtos_mempool_index_t *index);
+```
+
+- 前四个参数、使用上下文和块存储规则同 [普通池](#api-rtos_mempool_init)。初始化在临界区中清位图并建链，复杂度为 O(块数)，建议在启动时完成。
+- `index->bitmap` 是可写、自然对齐的 `uint32_t` 数组。`index->word_count` 单位为字，最少为 `(block_count - 1U) / 32U + 1U`。例如 65 块需要 3 个字。只清零实际需要的字，额外空间不写入。
+- 成功返回 `RTOS_OK`。普通池参数无效、index 或 bitmap 为空、位图容量不足、未对齐、所需地址回绕或与控制块、块存储重叠时返回 `RTOS_ERR_PARAM`，不改写这些区域。
+- 只借用位图指针，配置结构可在初始化返回后释放。位图和块存储由池独占，控制块仍遵守性能登记寿命。重建前需先停用、回收全部块。普通初始化会清除索引关联。
+- 同一临界区维护位图、计数和空闲链。第 i 块使用第 `i / 32` 字中从低位起第 `i % 32` 位，1 表示已分配。可参考[传递小描述符的收发示例](examples/memory.c)。
+
 <a id="api-rtos_mempool_alloc"></a>
 
 ### rtos_mempool_alloc
@@ -366,7 +380,7 @@ void *rtos_mempool_alloc(rtos_mempool_t *pool);
 - **参数**：pool已正确初始化，结构及缓存均有效。
 - **上下文/阻塞**：启动、任务或合法ISR；有优先级断言，不等待，取空闲链首。
 - **返回**：NULL pool或池空为NULL；成功返回一块起点，可用容量为pool->block_size。
-- **状态/所有权**：摘链首、free_count减一；不清零payload，可能保留旧next指针字节。业务获得一块的归还责任。
+- 摘链首、free_count 减一，索引池同步置位。payload 可能保留旧 next 字节。业务获得一块的归还责任。若索引池发现空闲链首不在块边界或已占用，返回 NULL 并保留状态。
 - **限制**：无初始化标志或地址登记校验，随机非NULL对象可被解引用；不记录多个读者、引用或旧借用代次。
 
 <a id="api-rtos_mempool_free"></a>
@@ -378,10 +392,10 @@ rtos_status_t rtos_mempool_free(rtos_mempool_t *pool, void *block);
 ```
 
 - **参数**：pool为有效已初始化池；block为同池仍在借出的完整块起点，所有用户已停止访问。
-- **上下文/阻塞**：启动、任务或合法ISR；范围检查后执行优先级断言，不等待，临界区内扫描空闲链。
+- 启动、任务或合法 ISR 均可调用。范围检查后执行优先级断言。普通池临界区内扫描空闲链，索引池检查对应占用位，无阻塞等待。
 - **返回**：任一NULL为RTOS_ERR_NULL；范围外、非块首、池尺寸/容量边界或空闲链状态非法为RTOS_ERR_PARAM；当前空闲链已有此块为RTOS_ERR_ALREADY；成功RTOS_OK。
 - **状态/失败**：成功用该块首部写next并入链，free_count加一；之后不得再访问旧内容。普通拒绝不加入链。
-- **限制**：释放最坏O(block_count)。地址已复用后不能区分旧指针与新借用；范围防护不能代替所有权协议。
+- 普通池释放最坏 O(block_count)。索引池释放 O(1)，位已清零时返回 `RTOS_ERR_ALREADY`，成功时清除占用位。地址复用后两种池均无法区分旧指针与新借用，需要业务层协调所有权。
 
 <a id="api-rtos_mempool_get_free"></a>
 
@@ -400,7 +414,7 @@ uint32_t rtos_mempool_get_free(const rtos_mempool_t *pool);
 
 通用堆按地址 first-fit 分配，块头和用户地址均按 8 字节对齐，块头占 8 字节。堆对齐后的
 最小容量为 24 字节。只有剩余物理空间至少为 24 字节才拆出尾块，较小余量计入本次分配。
-[公共声明](../../RTOS/Core/Inc/rtos_heap.h) · [实现](../../RTOS/Memory/rtos_heap.c)
+[公共声明](../../BitRTOS/Core/Inc/rtos_heap.h) · [实现](../../BitRTOS/Memory/rtos_heap.c)
 
 <a id="api-rtos_heap_init"></a>
 
@@ -523,6 +537,6 @@ uint32_t rtos_heap_get_free_count(void);
 - 固定池空闲块首部按指针节点读写。基址与步长均随目标节点对齐调整，应用须按目标ABI提供足够的存储。
 - 普通heap/mempool的范围及当前重复释放防护，不具备旧借用代次鉴别、多任务引用跟踪或任务删除自动释放。
 
-共用路径：[等待与唤醒](../../RTOS/Core/Src/rtos_wait.c)、[阻塞允许条件](../../RTOS/Core/Private/rtos_internal.h)、
-[任务登记及中止等待](../../RTOS/Core/Src/rtos_task.c)、[有限等待实现](../../RTOS/Core/Src/rtos_sched.c)、
-[ISR断言配置](../../RTOS/Core/Inc/rtos_config.h)、[性能池登记](../../RTOS/Services/rtos_perf.c)。
+共用路径：[等待与唤醒](../../BitRTOS/Core/Src/rtos_wait.c)、[阻塞允许条件](../../BitRTOS/Core/Private/rtos_internal.h)、
+[任务登记及中止等待](../../BitRTOS/Core/Src/rtos_task.c)、[有限等待实现](../../BitRTOS/Core/Src/rtos_sched.c)、
+[ISR断言配置](../../BitRTOS/Core/Inc/rtos_config.h)、[性能池登记](../../BitRTOS/Services/rtos_perf.c)。
