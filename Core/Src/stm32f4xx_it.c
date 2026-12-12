@@ -225,9 +225,13 @@ static bool fault_ram_contains(uintptr_t address, size_t size)
     return (address >= SRAM_BASE) && (address < ram_end) && (size <= ram_end - address);
 }
 
-static bool fault_sp_is_readable(uintptr_t sp)
+static bool fault_frame_is_readable(uintptr_t sp, uint32_t cfsr)
 {
-    return ((sp % _Alignof(fault_frame_t)) == 0U)
+    /* 硬件压栈失败时，即使 SP 仍落在 SRAM 内，也不能把残缺内容当成现场。 */
+    const uint32_t stacking_errors = SCB_CFSR_MSTKERR_Msk | SCB_CFSR_STKERR_Msk;
+
+    return ((cfsr & stacking_errors) == 0U)
+           && ((sp % _Alignof(fault_frame_t)) == 0U)
            && fault_ram_contains(sp, sizeof(fault_frame_t));
 }
 
@@ -235,15 +239,34 @@ static bool fault_sp_is_readable(uintptr_t sp)
 
 static void fault_decode_mmfsr(uint32_t cfsr)
 {
-    uint8_t v = (uint8_t)(cfsr & 0xFFU);            /* CFSR bit0~7 */
-    if (v == 0U) { return; }
+    if ((cfsr & SCB_CFSR_MEMFAULTSR_Msk) == 0U) {
+        return;
+    }
+
     fault_puts("  MemManage faults:\r\n");
-    if (v & (1U << 0)) { fault_puts("    IACCVIOL    instruction fetch from XN/MPU region\r\n"); }
-    if (v & (1U << 1)) { fault_puts("    DACCVIOL    data access violates MPU policy\r\n"); }
-    if (v & (1U << 4)) { fault_puts("    MSTKERR     error stacking exception frame (stack overflow suspected)\r\n"); }
-    if (v & (1U << 5)) { fault_puts("    MUNSTKERR   error unstacking exception frame\r\n"); }
-    if (v & (1U << 6)) { fault_puts("    MLSPERR     error during lazy FPU state save\r\n"); }
-    if (v & (1U << 7)) { fault_puts("    MMARVALID   MMFAR holds the faulting address\r\n"); }
+    if ((cfsr & SCB_CFSR_IACCVIOL_Msk) != 0U) {
+        fault_puts("    IACCVIOL    instruction fetch from XN/MPU region\r\n");
+    }
+
+    if ((cfsr & SCB_CFSR_DACCVIOL_Msk) != 0U) {
+        fault_puts("    DACCVIOL    data access violates MPU policy\r\n");
+    }
+
+    if ((cfsr & SCB_CFSR_MUNSTKERR_Msk) != 0U) {
+        fault_puts("    MUNSTKERR   error unstacking exception frame\r\n");
+    }
+
+    if ((cfsr & SCB_CFSR_MSTKERR_Msk) != 0U) {
+        fault_puts("    MSTKERR     error stacking exception frame (stack overflow suspected)\r\n");
+    }
+
+    if ((cfsr & SCB_CFSR_MLSPERR_Msk) != 0U) {
+        fault_puts("    MLSPERR     error during lazy FPU state save\r\n");
+    }
+
+    if ((cfsr & SCB_CFSR_MMARVALID_Msk) != 0U) {
+        fault_puts("    MMARVALID   MMFAR holds the faulting address\r\n");
+    }
 }
 
 static void fault_decode_bfsr(uint32_t cfsr)
@@ -310,7 +333,7 @@ static void report_context(uint32_t exc_return, uint32_t sp, uint8_t frame_valid
     }
     else
     {
-        fault_puts(" (INVALID: outside RAM or misaligned)\r\n");
+        fault_puts(" (INVALID: stacking failed, outside RAM or misaligned)\r\n");
         fault_puts("Exception frame not reliable - register analysis skipped.\r\n");
     }
     fault_puts("\r\n");
@@ -347,7 +370,7 @@ static void report_frame(volatile const fault_frame_t *frame)
     fault_puts("R12  = ");  fault_puthex32(frame->r12); fault_puts("\r\n");
     fault_puts("xPSR = ");  fault_puthex32(frame->xpsr);
 
-    uint32_t ipsr = frame->xpsr & 0xFFU;
+    uint32_t ipsr = frame->xpsr & xPSR_ISR_Msk;
     fault_puts("    IPSR = ");
     fault_putdec(ipsr);
     if (ipsr == 0U) {
@@ -468,7 +491,7 @@ static void report_status(void)
     fault_decode_ufsr(g_fault.cfsr);
 
     fault_puts("MMFAR = ");
-    if ((g_fault.cfsr & (1UL << 7)) != 0U) {
+    if ((g_fault.cfsr & SCB_CFSR_MMARVALID_Msk) != 0U) {
         fault_puthex32(g_fault.mmfar);
         fault_puts(" (valid)\r\n");
     }
@@ -477,7 +500,7 @@ static void report_status(void)
         fault_puts("not valid\r\n");
     }
     fault_puts("BFAR  = ");
-    if ((g_fault.cfsr & (1UL << 15)) != 0U) {
+    if ((g_fault.cfsr & SCB_CFSR_BFARVALID_Msk) != 0U) {
         fault_puthex32(g_fault.bfar);
         fault_puts(" (valid)\r\n");
     }
@@ -526,11 +549,11 @@ static __attribute__((used)) void fault_report(uint32_t sp, uint32_t exc_return)
     g_fault.hfsr   = SCB->HFSR;    /* 0xE000ED2C */
     g_fault.shcsr  = SCB->SHCSR;   /* 0xE000ED24 */
     g_fault.ccr    = SCB->CCR;     /* 0xE000ED14 */
-    g_fault.mmfar  = (g_fault.cfsr & (1UL << 7)) ? SCB->MMFAR : 0xFFFFFFFFU;
-    g_fault.bfar   = (g_fault.cfsr & (1UL << 15)) ? SCB->BFAR : 0xFFFFFFFFU;
+    g_fault.mmfar = (g_fault.cfsr & SCB_CFSR_MMARVALID_Msk) ? SCB->MMFAR : UINT32_MAX;
+    g_fault.bfar = (g_fault.cfsr & SCB_CFSR_BFARVALID_Msk) ? SCB->BFAR : UINT32_MAX;
     g_fault.sp         = sp;
     g_fault.exc_return = exc_return;
-    g_fault.frame_valid = fault_sp_is_readable(sp) ? 1U : 0U;
+    g_fault.frame_valid = fault_frame_is_readable(sp, g_fault.cfsr) ? 1U : 0U;
     if (g_fault.frame_valid != 0U) {
         g_fault.frame = *(const fault_frame_t *)(uintptr_t)sp;
     }
@@ -559,7 +582,7 @@ static __attribute__((used)) void fault_report(uint32_t sp, uint32_t exc_return)
     /* 3. 处置指引 */
     fault_puts("--- Action ---\r\n");
     fault_puts("System halted. Fault context also mirrored in g_fault (debugger access).\r\n");
-    fault_puts("Locate source: arm-none-eabi-addr2line -e f446_rtos.elf -f -C <PC>\r\n");
+    fault_puts("Locate source: arm-none-eabi-addr2line -e BitRTOS.elf -f -C <PC>\r\n");
     fault_puts("======================================================\r\n");
 
     /* 4. 等最后一位字节移出移位寄存器(避免复位截尾; 对非 UART 通道无害) */
@@ -732,6 +755,17 @@ void PendSV_Handler(void)
 /**
   * @brief This function handles System tick timer.
   */
+#if RTOS_CONFIG_TICKLESS_IDLE
+#if RTOS_CONFIG_TICK_RATE_HZ != 1000U
+#error "F446 shared SysTick requires a 1 kHz kernel and HAL timebase"
+#endif
+/** @brief F446 默认 1 ms HAL 时基，在中断恢复前补齐跳过的 Tick。 */
+void rtos_port_compensate_ticks(uint32_t skipped)
+{
+    uwTick += skipped * (uint32_t)uwTickFreq;
+}
+#endif
+
 void SysTick_Handler(void)
 {
   /* USER CODE BEGIN SysTick_IRQn 0 */

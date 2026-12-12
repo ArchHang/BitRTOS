@@ -113,6 +113,10 @@ void HAL_PCD_MspDeInit(PCD_HandleTypeDef* pcdHandle)
   {
   /* USER CODE BEGIN USB_OTG_FS_MspDeInit 0 */
 
+    /* 回滚失败的初始化时，不能让残留 IRQ 在时钟关闭后访问控制器。 */
+    HAL_NVIC_DisableIRQ(OTG_FS_IRQn);
+    HAL_NVIC_ClearPendingIRQ(OTG_FS_IRQn);
+
   /* USER CODE END USB_OTG_FS_MspDeInit 0 */
     /* Peripheral clock disable */
     __HAL_RCC_USB_OTG_FS_CLK_DISABLE();

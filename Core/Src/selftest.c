@@ -16,6 +16,11 @@
  *              即可在零内存污染下触发 rtos_stack_overflow_hook。
  */
 #include "selftest.h"
+
+/* 可返回的栈溢出钩子仅供破坏栈哨兵的测试固件使用。 */
+#if (defined(FIRMWARE_SELFTEST) && FIRMWARE_SELFTEST) || \
+    (defined(FIRMWARE_ROBUSTNESS) && FIRMWARE_ROBUSTNESS)
+
 #if defined(FIRMWARE_ROBUSTNESS) && FIRMWARE_ROBUSTNESS
 #include "robustness_core.h"
 #endif
@@ -286,13 +291,16 @@ void selftest_pre_start(void)
         st_expect("QUEUE", "uninit_send", rtos_queue_send(&dead, &v32, RTOS_NO_WAIT, RTOS_FALSE), RTOS_ERR_PARAM);
     }
 
-    /* ---- mutex: 启动前退化语义(owner 恒 NULL, take/give 均返回 OK) ---- */
+    /* 启动前没有合法 owner，操作必须被拒绝且不得修改递归计数。 */
     {
         rtos_mutex_t m;
         st_expect("MUTEX", "init_null", rtos_mutex_init(NULL), RTOS_ERR_NULL);
         st_expect("MUTEX", "init_ok", rtos_mutex_init(&m), RTOS_OK);
-        st_expect("MUTEX", "pre_take_degenerate", rtos_mutex_take(&m, RTOS_NO_WAIT), RTOS_OK);
-        st_expect("MUTEX", "pre_give_degenerate", rtos_mutex_give(&m), RTOS_OK);
+        st_expect("MUTEX", "pre_take_no_owner", rtos_mutex_take(&m, RTOS_NO_WAIT),
+                  RTOS_ERR_SCHED);
+        st_expect("MUTEX", "pre_give_no_owner", rtos_mutex_give(&m), RTOS_ERR_SCHED);
+        ST_CHECK("MUTEX", "pre_unmodified", (m.owner == NULL) && (m.recursion_count == 0U),
+                 "recursion=%u", (unsigned int)m.recursion_count);
         /* 必须归还注册表槽位: m 是本作用域的栈对象, 若把它的地址留在全局注册表里,
          * 出作用域后注册表就持有悬空指针 —— 后续 compute_effective_priority 会
          * 解引用已失效的栈内存, 是被动数据损坏源。 */
@@ -2668,3 +2676,5 @@ void st_boost_fn(void *arg)
     *(volatile uint32_t *)arg = 1U;
     for (;;) { rtos_task_delay(100); }
 }
+
+#endif /* FIRMWARE_SELFTEST || FIRMWARE_ROBUSTNESS */

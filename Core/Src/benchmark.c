@@ -11,6 +11,10 @@
  * ISR 测试由 TIM6 触发，串口仅用于报告结果。
  */
 #include "benchmark.h"
+
+/* 只有基准固件使用 TIM6，不占用应用的中断向量。 */
+#if defined(FIRMWARE_BENCH) && FIRMWARE_BENCH
+
 #include "rtos.h"
 #include "main.h"
 #include <stdbool.h>
@@ -552,3 +556,5 @@ void bench_task(void *arg)
         rtos_task_delay(1000);
     }
 }
+
+#endif /* FIRMWARE_BENCH */

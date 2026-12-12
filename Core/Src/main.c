@@ -24,6 +24,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <errno.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,6 +37,9 @@
 #include "benchmark.h"
 #if FIRMWARE_AUDIT
 #include "audit_regressions.h"
+#endif
+#if defined(RTOS_HIL_REVIEW_WITNESS)
+#include "review_serial.h"
 #endif
 /* boundary_test.h 只在 HIL 夹具目录(hil\fw\Inc)存在, 而该目录仅由
  * hil\build_fw.ps1 -Variant boundary 加入头文件搜索路径。用 __has_include
@@ -66,7 +70,7 @@
 /* ======================================================================
  * 固件形态选择(HIL 测试编排开关)
  *
- * 默认(不传任何 -D)= 日常演示固件: 应用任务 + HardFault 测试任务 + USB。
+ * 默认日常固件只运行应用任务与启用的 USB 类。故障注入须显式选择。
  * 测试固件由 hil\build_fw.ps1 传入 -DFIRMWARE_xxx=1 选择, 每一种都只
  * 启用被测任务, 以保证测量期间没有其它任务竞争 CPU(测量口径要求)。
  * 命令行定义优先于这里的默认值(#ifndef 保护)。
@@ -75,10 +79,18 @@
 #define FIRMWARE_USB_APP        1   /* USB 协议栈 + CDC/MSC/HID 应用任务 */
 #endif
 #ifndef FIRMWARE_FAULT_TASKS
-#define FIRMWARE_FAULT_TASKS    1   /* 1~9 级 HardFault 测试任务 */
+#define FIRMWARE_FAULT_TASKS    0   /* 显式开启后，USART2 数字命令可触发故障并停机。 */
 #endif
 #ifndef FIRMWARE_APP_TASKS
+#if RTOS_CONFIG_PROFILE == RTOS_PROFILE_SMALL
+#define FIRMWARE_APP_TASKS      0
+#define FIRMWARE_SMALL_DEMO     1
+#else
 #define FIRMWARE_APP_TASKS      1   /* task0/1/uart/algo 演示任务 */
+#endif
+#endif
+#ifndef FIRMWARE_SMALL_DEMO
+#define FIRMWARE_SMALL_DEMO     0
 #endif
 #ifndef FIRMWARE_SELFTEST
 #define FIRMWARE_SELFTEST       0   /* Core/Src/selftest.c 全量功能回归 */
@@ -126,16 +138,49 @@ static rtos_tcb_t *production_stress_tcb;
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-static uint8_t ft_dispatch(uint8_t byte);   /* 故障测试命令分发(定义在 ft_* 任务之后) */
+#if FIRMWARE_FAULT_TASKS
+static uint8_t ft_dispatch(uint8_t byte);
+#endif
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* USART2 初始化后启用。HAL_OK 与 RTOS_OK 均为 0，报告第一个失败步骤后停机。 */
+static void check_startup(const char *step, int32_t status)
+{
+    if (status != 0) {
+        (void)printf("BOOT|FAIL|%s|status=%ld\r\n", step, (long)status);
+        Error_Handler();
+    }
+}
+
+/** @brief newlib 串口输出。失败时不重放，超时前可能已有部分字节发出。 */
 int _write(int file, char *ptr, int len)
 {
     (void)file;
 
-    HAL_UART_Transmit(&huart2, (uint8_t *)ptr, len, 1000);
+    if (len == 0) {
+        return 0;
+    }
+    if ((ptr == NULL) || (len < 0) || ((uint32_t)len > UINT16_MAX)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    const HAL_StatusTypeDef status =
+        HAL_UART_Transmit(&huart2, (const uint8_t *)ptr, (uint16_t)len, 1000U);
+
+    if (status != HAL_OK) {
+        if (status == HAL_BUSY) {
+            errno = EBUSY;
+        } else if (status == HAL_TIMEOUT) {
+            errno = ETIMEDOUT;
+        } else {
+            errno = EIO;
+        }
+
+        return -1;
+    }
 
     return len;
 }
@@ -154,6 +199,7 @@ void itm_printf(char *fmt, ...)
     va_end(args);
 }
 
+#if FIRMWARE_APP_TASKS || FIRMWARE_SMALL_DEMO
 static rtos_tcb_t      *task_tcb;
 
 static void task_0(void *arg)
@@ -172,6 +218,8 @@ static void task_0(void *arg)
     }
 }
 
+#endif
+#if FIRMWARE_APP_TASKS
 static rtos_tcb_t      *task1_tcb;
 
 static void task_1(void *arg)
@@ -184,11 +232,15 @@ static void task_1(void *arg)
 }
 
 static rtos_event_t     algo_task_event;
-static rtos_tcb_t      *task_uart_tcb;
-static uint8_t          uart2_queue_storage[4096];
-static rtos_queue_t     uart2_rx_queue;
 static uint8_t          audio_buf[4096];
-static uint16_t         audio_cnt = 0U;
+#endif
+
+static uint8_t          uart2_queue_storage[FIRMWARE_SMALL_DEMO ? 64U : 4096U];
+static rtos_queue_t     uart2_rx_queue;
+
+#if FIRMWARE_APP_TASKS || FIRMWARE_FAULT_TASKS
+static rtos_tcb_t *task_uart_tcb;
+
 static void task_uart(void *arg)
 {
     uint8_t byte;
@@ -196,20 +248,18 @@ static void task_uart(void *arg)
     (void)arg;
     while (1) {
         /* 队列空则阻塞等待(WAIT_FOREVER), 收到一个字节 */
-        if (rtos_queue_recv(&uart2_rx_queue, &byte, RTOS_WAIT_FOREVER) == RTOS_OK) {
-            /* HardFault 测试调度: 数字命令通知对应测试任务, 不进音频缓冲 */
-            // if (ft_dispatch(byte)) {
-            //     continue;
-            // }
-//            audio_buf[audio_cnt++] = byte;
-//            if (audio_cnt >= 2048) {
-//                audio_cnt = 0U;
-//                rtos_event_set(&algo_task_event, 0x01U);
-//            }
+        if (rtos_queue_recv(&uart2_rx_queue, &byte, RTOS_WAIT_FOREVER) != RTOS_OK) {
+            continue;
         }
+
+#if FIRMWARE_FAULT_TASKS
+        (void)ft_dispatch(byte);
+#endif
     }
 }
+#endif
 
+#if FIRMWARE_APP_TASKS
 static rtos_tcb_t      *algo_task_tcb;
 
 
@@ -245,6 +295,7 @@ static void algo_task(void *arg)
         printf("algo cost time = %u\r\n", (unsigned)(rtos_sched_get_tick_count() - tick));
     }
 }
+#endif
 
 
 
@@ -277,6 +328,7 @@ static void algo_task(void *arg)
 /* 1~8 各一个任务(同时验证任务归因), 9 在 USART2 ISR 内直接触发。        */
 /* ==================================================================== */
 
+#if FIRMWARE_FAULT_TASKS
 static rtos_tcb_t *ft1_tcb;
 static rtos_tcb_t *ft2_tcb;
 static rtos_tcb_t *ft3_tcb;
@@ -512,15 +564,24 @@ static uint8_t ft_dispatch(uint8_t byte)
     }
 }
 
+#endif /* FIRMWARE_FAULT_TASKS */
+
 uint8_t g_uart2_rx;
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
+    if (huart != &huart2) {
+        return;
+    }
+
+#if FIRMWARE_SELFTEST
     /* RTOS 自测试: 消费触发字节 'X' 并在真实 ISR 上下文执行 API 矩阵 */
     if (selftest_uart_isr_hook(g_uart2_rx)) {
         HAL_UART_Receive_IT(&huart2, (uint8_t *)&g_uart2_rx, 1);
         return;
     }
+#endif
 
+#if FIRMWARE_FAULT_TASKS
     /* HardFault 测试9: 命令 '9' 布防后, 在本回调(USART2 中断上下文)内
      * 触发总线故障。用于验证 Handler 模式故障路径:
      * EXC_RETURN bit3=0(帧压在 MSP)、dump 提示"错误发生在 ISR 内"、
@@ -530,6 +591,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
         volatile uint32_t v = *(volatile uint32_t *)0x20020000UL;   /* ← ISR 内故障点 */
         (void)v;
     }
+#endif
 
     HAL_UART_Receive_IT(&huart2, (uint8_t *)&g_uart2_rx, 1);
     /* ISR 中发送必须 RTOS_NO_WAIT; 队列按值拷贝单字节 */
@@ -546,6 +608,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 /* MSC 的 SCSI 处理由 CherryUSB 内部线程(usbd_msc)完成。                */
 /* ==================================================================== */
 
+#if FIRMWARE_USB_APP && RTOS_CONFIG_USE_USB
 static rtos_tcb_t *usb_cdc_tcb;
 
 /* CDC 任务: 虚拟串口回显。主机打开串口并发送的数据会被原样发回。 */
@@ -577,6 +640,7 @@ static void task_usb_cdc(void *arg)
     }
 }
 
+#if RTOS_CONFIG_USB_USE_MSC
 static rtos_tcb_t *usb_msc_tcb;
 
 /* MSC 任务: 监视 U 盘扇区读写统计, 有变化时经 USART2 打印。
@@ -599,6 +663,9 @@ static void task_usb_msc(void *arg)
     }
 }
 
+#endif /* RTOS_CONFIG_USB_USE_MSC */
+
+#if RTOS_CONFIG_USB_USE_HID
 static rtos_tcb_t *usb_hid_tcb;
 
 /* HID 任务: 自定义厂商定义 HID 设备(64B IN/OUT 报告)。
@@ -634,6 +701,8 @@ static void task_usb_hid(void *arg)
         rtos_usb_hid_write(0, in_rep, sizeof(in_rep), 1000);
     }
 }
+#endif /* RTOS_CONFIG_USB_USE_HID */
+#endif /* FIRMWARE_USB_APP && RTOS_CONFIG_USE_USB */
 /* USER CODE END 0 */
 
 /**
@@ -643,6 +712,9 @@ static void task_usb_hid(void *arg)
 int main(void)
 {
   /* USER CODE BEGIN 1 */
+#if defined(RTOS_HIL_REVIEW_WITNESS)
+    review_serial_boot();
+#endif
 
   /* USER CODE END 1 */
 
@@ -681,11 +753,16 @@ int main(void)
    * DWC2 驱动(usb_dc_dwc2.c)接管, HAL PCD 只复用其 MspInit 做 48MHz 时钟/
    * GPIO/中断初始化(由 rtos_usb_cdc_init 内部的 usb_dc_init 触发)。
    * 若调用 HAL_PCD_Init 会与 DWC2 驱动抢占同一组 USB 寄存器。 */
-  rtos_queue_init(&uart2_rx_queue, uart2_queue_storage, 1, sizeof(uart2_queue_storage));
-  HAL_UART_Receive_IT(&huart2, (uint8_t *)&g_uart2_rx, 1);
-
-  rtos_event_init(&algo_task_event);
-  printf("System init done\r\n");
+    /* 接收中断依赖内核与队列，二者就绪后再使能。 */
+    check_startup("kernel", rtos_init());
+    check_startup("uart_queue", rtos_queue_init(&uart2_rx_queue, uart2_queue_storage, 1U,
+                                               sizeof(uart2_queue_storage)));
+#if FIRMWARE_APP_TASKS
+    check_startup("algo_event", rtos_event_init(&algo_task_event));
+#endif
+    check_startup("uart_rx", HAL_UART_Receive_IT(&huart2, &g_uart2_rx, 1U));
+    (void)printf("System init done\r\n");
+#if FIRMWARE_FAULT_TASKS
   printf("[FAULT-TEST] send '1'..'9' via USART2 (each test halts, reset between):\r\n");
   printf("  1: BusFault    precise read  @0x20020000\r\n");
   printf("  2: INVSTATE    call non-Thumb address\r\n");
@@ -698,69 +775,91 @@ int main(void)
   printf("  9: fault inside USART2 ISR (send '9', then any byte)\r\n");
 
 
-  rtos_init();
+#endif
+
 #if FIRMWARE_AUDIT
-  audit_pre_start();
+    audit_pre_start();
 #endif
 
 #if FIRMWARE_SELFTEST
   /* 阶段1 必须在调度器启动前由 main 上下文执行(见 selftest.h 契约)。
    * 漏掉这一句会导致 phase2 首句 rtos_task_delete(NULL) 变成自删, 测试卡死
    * (踩坑记录: .trae/scenario_test/HANDOFF.md 第 1 节)。 */
-  selftest_pre_start();
+    selftest_pre_start();
 #endif
 
   /* 恢复日常固件形态: 应用任务 + USB(内核已含全部修复与性能优化,
    * selftest/benchmark 固件按需启用, 见 Core/Src/selftest.c 与 benchmark.c) */
-#if FIRMWARE_USB_APP
-  rtos_usb_init();
-  rtos_usb_cdc_init(0, (uintptr_t)USB_OTG_FS);
+#if FIRMWARE_USB_APP && RTOS_CONFIG_USE_USB
+    check_startup("usb_osal", rtos_usb_init());
+    check_startup("usb_device", rtos_usb_cdc_init(0U, (uintptr_t)USB_OTG_FS));
 #endif
 
   /* 系统级场景对比测试期间: 应用任务全部停用, 保证测量期间只有被测任务在跑。 */
+#if FIRMWARE_APP_TASKS || FIRMWARE_SMALL_DEMO
+    check_startup("task0", rtos_task_create(&task_tcb, 256U, task_0, NULL, 6U, "task0"));
+#endif
 #if FIRMWARE_APP_TASKS
-  rtos_task_create(&task_tcb, 256, task_0, NULL, 6, "task0");
-  rtos_task_create(&task1_tcb, 256, task_1, NULL, 5, "task1");
-  rtos_task_create(&task_uart_tcb, 256, task_uart, NULL, 1, "uart");
-  rtos_task_create(&algo_task_tcb, 256, algo_task, NULL, 10, "algo");
+    check_startup("task1", rtos_task_create(&task1_tcb, 256U, task_1, NULL, 5U, "task1"));
+    check_startup("algo", rtos_task_create(&algo_task_tcb, 256U, algo_task, NULL, 10U, "algo"));
+#endif
+#if FIRMWARE_APP_TASKS || FIRMWARE_FAULT_TASKS
+    check_startup("uart", rtos_task_create(&task_uart_tcb, 256U, task_uart, NULL, 1U, "uart"));
 #endif
 #if FIRMWARE_FAULT_TASKS
   /* HardFault 诊断验证任务: 阻塞等待 UART 数字命令后触发对应故障 */
-  rtos_task_create(&ft1_tcb, 256, ftask_bus,       NULL, 7, "ft1_bus");
-  rtos_task_create(&ft2_tcb, 256, ftask_invstate,  NULL, 7, "ft2_invst");
-  rtos_task_create(&ft3_tcb, 256, ftask_div0,      NULL, 7, "ft3_div0");
-  rtos_task_create(&ft4_tcb, 256, ftask_stack,     NULL, 7, "ft4_stk");
-  rtos_task_create(&ft5_tcb, 256, ftask_undef,     NULL, 7, "ft5_undef");
-  rtos_task_create(&ft6_tcb, 256, ftask_unaligned, NULL, 7, "ft6_align");
-  rtos_task_create(&ft7_tcb, 256, ftask_imprecise, NULL, 7, "ft7_impr");
+    check_startup("ft1", rtos_task_create(&ft1_tcb, 256U, ftask_bus, NULL, 7U, "ft1_bus"));
+    check_startup("ft2", rtos_task_create(&ft2_tcb, 256U, ftask_invstate, NULL, 7U, "ft2_invst"));
+    check_startup("ft3", rtos_task_create(&ft3_tcb, 256U, ftask_div0, NULL, 7U, "ft3_div0"));
+    check_startup("ft4", rtos_task_create(&ft4_tcb, 256U, ftask_stack, NULL, 7U, "ft4_stk"));
+    check_startup("ft5", rtos_task_create(&ft5_tcb, 256U, ftask_undef, NULL, 7U, "ft5_undef"));
+    check_startup("ft6", rtos_task_create(&ft6_tcb, 256U, ftask_unaligned, NULL, 7U, "ft6_align"));
+    check_startup("ft7", rtos_task_create(&ft7_tcb, 256U, ftask_imprecise, NULL, 7U, "ft7_impr"));
   /* 测试8 用静态小栈(512B)+献祭缓冲, 不能用动态大栈 */
-  rtos_task_create_static(&ft8_tcb, ft8_stack, 128, ftask_overflow, NULL, 7, "ft8_ovf");
+    check_startup("ft8", rtos_task_create_static(&ft8_tcb, ft8_stack, 128U, ftask_overflow,
+                                                 NULL, 7U, "ft8_ovf"));
 #endif
 
-  /* USB 应用任务: CDC 回显 + MSC 状态监视 + HID 报告收发
-   * (优先级 8, 低于 USB 协议栈线程 16) */
-#if FIRMWARE_USB_APP
-  rtos_task_create(&usb_cdc_tcb, 256, task_usb_cdc, NULL, 8, "usb_cdc");
-  rtos_task_create(&usb_msc_tcb, 256, task_usb_msc, NULL, 8, "usb_msc");
-  rtos_task_create(&usb_hid_tcb, 256, task_usb_hid, NULL, 8, "usb_hid");
+    /* USB 应用任务优先级为 8，数值越小优先级越高。 */
+#if FIRMWARE_USB_APP && RTOS_CONFIG_USE_USB
+    check_startup("cdc", rtos_task_create(&usb_cdc_tcb, 256U, task_usb_cdc, NULL, 8U, "usb_cdc"));
+#if RTOS_CONFIG_USB_USE_MSC
+    check_startup("msc", rtos_task_create(&usb_msc_tcb, 256U, task_usb_msc, NULL, 8U, "usb_msc"));
+#endif
+#if RTOS_CONFIG_USB_USE_HID
+    check_startup("hid", rtos_task_create(&usb_hid_tcb, 256U, task_usb_hid, NULL, 8U, "usb_hid"));
+#endif
 #endif
 
   /* 测试固件: 每轮只启用一种(HIL 脚本保证互斥) */
 #if FIRMWARE_AUDIT
-  rtos_tcb_t *audit_tcb;
-  rtos_task_create(&audit_tcb, 1024, audit_regressions_task, NULL, 9, "audit");
+#if FIRMWARE_STATIC_AUDIT
+    static rtos_tcb_t audit_tcb;
+    static rtos_stack_t audit_stack[1024];
+
+    check_startup("audit", rtos_task_create_static(&audit_tcb, audit_stack, 1024U,
+                                                   audit_regressions_task, NULL, 9U, "audit"));
+#else
+    rtos_tcb_t *audit_tcb;
+
+    check_startup("audit", rtos_task_create(&audit_tcb, 1024U, audit_regressions_task, NULL,
+                                            9U, "audit"));
+#endif
 #endif
 #if FIRMWARE_SELFTEST
-  rtos_task_create(&selftest_tcb, 1024, selftest_task, NULL, 9, "selftest");
+    check_startup("selftest", rtos_task_create(&selftest_tcb, 1024U, selftest_task, NULL,
+                                               9U, "selftest"));
 #endif
 #if FIRMWARE_BENCH
-  rtos_task_create(&bench_tcb, 1024, bench_task, NULL, 9, "bench");
+    check_startup("bench", rtos_task_create(&bench_tcb, 1024U, bench_task, NULL, 9U, "bench"));
 #endif
 #if FIRMWARE_BOUNDARY
-  rtos_task_create(&boundary_tcb, 1024, boundary_test_task, NULL, 9, "boundary");
+    check_startup("boundary", rtos_task_create(&boundary_tcb, 1024U, boundary_test_task, NULL,
+                                               9U, "boundary"));
 #endif
 #if FIRMWARE_SCENARIO
-  rtos_task_create(&scenario_tcb, 1024, test_scenario_task, NULL, 9, "scenario");
+    check_startup("scenario", rtos_task_create(&scenario_tcb, 1024U, test_scenario_task, NULL,
+                                               9U, "scenario"));
 #endif
 #if FIRMWARE_PRODUCTION_STRESS
     rtos_status_t stress_status = rtos_task_create(&production_stress_tcb, 1024U,
@@ -768,10 +867,13 @@ int main(void)
     if (stress_status != RTOS_OK) {
         printf("STRESS|FAIL|controller_create|status=%ld\r\n", (long)stress_status);
         printf("STRESS|DONE|status=%ld\r\n", (long)stress_status);
+        Error_Handler();
     }
 #endif
 
-  rtos_start();
+    check_startup("scheduler", rtos_start());
+    /* 任何返回均表示未切入首个任务，即便底层误报成功。 */
+    Error_Handler();
 
   /* USER CODE END 2 */
 
