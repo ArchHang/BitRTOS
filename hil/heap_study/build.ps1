@@ -32,7 +32,7 @@ $project = Join-Path $runRoot 'project'
 $projectHil = Join-Path $project 'hil'
 New-Item -ItemType Directory -Path $projectHil | Out-Null
 
-foreach ($directory in 'Core', 'Drivers', 'AI', 'RTOS') {
+foreach ($directory in 'Core', 'Drivers', 'AI', 'BitRTOS') {
     Copy-Item -LiteralPath (Join-Path $root $directory) -Destination $project -Recurse
 }
 Get-ChildItem -LiteralPath $root -File -Filter '*.ld' | Copy-Item -Destination $project
@@ -59,7 +59,7 @@ if ($ToolchainDirectory -or $MakeExecutable) {
     Set-Content -LiteralPath $builder -Value $builderSource -NoNewline
 }
 
-$memory = Join-Path $project 'RTOS/Memory'
+$memory = Join-Path $project 'BitRTOS/Memory'
 $backendDirectory = Join-Path $memory 'industry_backend'
 New-Item -ItemType Directory -Path $backendDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'backend/adapter.h') -Destination $backendDirectory
@@ -107,12 +107,12 @@ if ($direct) {
 }
 Set-Content -LiteralPath (Join-Path $memory 'industry_adapter.c') -Value $adapterSource -NoNewline
 
-$rule = Join-Path $projectHil 'templates/RTOS_Memory.mk'
+$rule = Join-Path $projectHil 'templates/BitRTOS_Memory.mk'
 $makeSource = Get-Content -LiteralPath $rule -Raw
 $makeSections = [ordered]@{
-    C_SRCS = '../RTOS/Memory/industry_adapter.c'
-    OBJS = './RTOS/Memory/industry_adapter.o'
-    C_DEPS = './RTOS/Memory/industry_adapter.d'
+    C_SRCS = '../BitRTOS/Memory/industry_adapter.c'
+    OBJS = './BitRTOS/Memory/industry_adapter.o'
+    C_DEPS = './BitRTOS/Memory/industry_adapter.d'
 }
 foreach ($section in $makeSections.GetEnumerator()) {
     $marker = $section.Key + ' += ' + [char]92
@@ -122,10 +122,10 @@ foreach ($section in $makeSections.GetEnumerator()) {
     $makeSource = $makeSource.Replace($marker, $marker + "`n" + $section.Value + ' ' + [char]92)
 }
 if ($backendName -eq 'zephyr') {
-    $makeSource = $makeSource.Replace('arm-none-eabi-gcc ', 'arm-none-eabi-gcc -I../RTOS/Memory/industry_backend/include ')
+    $makeSource = $makeSource.Replace('arm-none-eabi-gcc ', 'arm-none-eabi-gcc -I../BitRTOS/Memory/industry_backend/include ')
 }
 Set-Content -LiteralPath $rule -Value $makeSource -NoNewline
-Add-Content -LiteralPath (Join-Path $projectHil 'templates/objects.list.template') -Value './RTOS/Memory/industry_adapter.o'
+Add-Content -LiteralPath (Join-Path $projectHil 'templates/objects.list.template') -Value './BitRTOS/Memory/industry_adapter.o'
 
 $fixture = Join-Path $projectHil "fw/Src/$fixtureName.c"
 if ($periodic) {
@@ -154,8 +154,8 @@ $payload = Join-Path $projectHil 'fwsrc/portable_payload.c'
 if ($fixtureHash -ne (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash) {
     throw 'Compiled fixture does not match the requested input.'
 }
-$elf = Join-Path $project 'Debug/f446_rtos.elf'
-$map = Join-Path $project 'Debug/f446_rtos.map'
+$elf = Join-Path $project 'Debug/BitRTOS.elf'
+$map = Join-Path $project 'Debug/BitRTOS.map'
 $manifest = [ordered]@{
     backend = $backendName
     phase = $phaseName
@@ -167,8 +167,8 @@ $manifest = [ordered]@{
     kernel_heap_sha256 = (Get-FileHash -LiteralPath $kernelHeap -Algorithm SHA256).Hash
     adapter_sha256 = (Get-FileHash -LiteralPath (Join-Path $memory 'industry_adapter.c') -Algorithm SHA256).Hash
     upstream_sha256 = $upstreamHashes
-    elf = 'project/Debug/f446_rtos.elf'
-    map = 'project/Debug/f446_rtos.map'
+    elf = 'project/Debug/BitRTOS.elf'
+    map = 'project/Debug/BitRTOS.map'
     elf_sha256 = (Get-FileHash -LiteralPath $elf -Algorithm SHA256).Hash
 }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $runRoot 'source_identity.json')

@@ -14,7 +14,12 @@
 
 #include "industry_backend/heap.c"
 
-_Static_assert(sizeof(s_heap_buf) == 32U * 1024U, "F446 comparison requires a 32 KiB arena");
+_Static_assert(sizeof(s_heap_buf) == 32U * 1024U, "Heap comparison requires a 32 KiB arena");
+
+const void *industry_heap_arena(void)
+{
+    return s_heap_buf;
+}
 
 bool industry_heap_init(void)
 {

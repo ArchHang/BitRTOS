@@ -103,7 +103,7 @@ def check_vectors(image, symbols, vector):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--rtos-root", type=Path, default=ROOT / "RTOS")
+    parser.add_argument("--rtos-root", type=Path, default=ROOT / "BitRTOS")
     bsp = parser.add_mutually_exclusive_group()
     bsp.add_argument("--bsp-root", type=Path,
                      help="historical h743_microarch_lab BSP (default)")
@@ -114,9 +114,14 @@ def arguments():
     parser.add_argument("--entry-name", type=identifier, default="h743_bench_run")
     parser.add_argument("--entry-priority", type=priority, default=9)
     parser.add_argument("--extra-source", type=Path, action="append", default=[])
+    parser.add_argument("--extra-include", type=Path, action="append", default=[])
     parser.add_argument("--usb-osal", action="store_true", help="link the USB RTOS adapter without a USB controller")
     parser.add_argument("--define", type=definition, action="append", default=[])
     parser.add_argument("--wrap", type=identifier, action="append", default=[])
+    parser.add_argument("--nano-headers", action="store_true",
+                        help="compile C with the newlib-nano reentrancy ABI")
+    parser.add_argument("--native-libc-heap", action="store_true",
+                        help="reserve the native libc heap and omit the board's original _sbrk")
     parser.add_argument("--opt", choices=("O0", "O2", "O3"), default="O2")
     parser.add_argument("--lto", action="store_true", help="enable LTO outside the assembly port")
     parser.add_argument("--critical-mask", choices=("basepri", "primask"), default="basepri")
@@ -140,15 +145,17 @@ def board_inputs(args):
         hal = package / "STM32H7xx_HAL_Driver"
         glue = HIL / "cubeh7"
         startup = templates / "gcc/startup_stm32h743xx.s"
-        sources = [templates / "system_stm32h7xx.c", glue / "clock_uart.c", glue / "heap.c"]
+        libc_glue = glue / "heap.c"
+        sources = [templates / "system_stm32h7xx.c", glue / "clock_uart.c", libc_glue]
         includes = [glue, cmsis / "Include", device / "Include", hal / "Inc",
                     hal / "Inc/Legacy"]
         hal_source = hal / "Src"
     else:
         bsp = args.bsp_root.resolve(strict=True)
         startup = bsp / "bsp/startup.s"
+        libc_glue = bsp / "src/syscalls.c"
         sources = [bsp / "bsp/system_stm32h7xx.c", bsp / "bsp/clock.c",
-                   bsp / "bsp/usart.c", bsp / "src/syscalls.c"]
+                   bsp / "bsp/usart.c", libc_glue]
         includes = [bsp / "include", bsp / "vendor/cmsis", bsp / "vendor/device",
                     bsp / "vendor/hal/include", bsp / "vendor/hal/include/Legacy"]
         hal_source = bsp / "vendor/hal/src"
@@ -159,7 +166,7 @@ def board_inputs(args):
     for path in includes:
         if not path.is_dir():
             raise FileNotFoundError(f"Missing board include directory: {path}")
-    return startup, sources, includes
+    return startup, sources, includes, libc_glue
 
 
 def build(args):
@@ -168,7 +175,7 @@ def build(args):
         return compiler.with_name(f"arm-none-eabi-{name}{compiler.suffix}")
 
     rtos = args.rtos_root.resolve(strict=True)
-    startup_source, board_sources, board_includes = board_inputs(args)
+    startup_source, board_sources, board_includes, libc_glue = board_inputs(args)
     output = args.out_dir.resolve()
     if (output / "build.json").exists():
         raise ValueError(f"Refusing to overwrite completed build evidence: {output}")
@@ -194,7 +201,7 @@ def build(args):
         raise ValueError("A source file was listed more than once")
 
     includes = [HIL, ROOT / "hil/fw/Inc", rtos / "Core/Inc", rtos / "Core/Private",
-                *board_includes]
+                *board_includes, *(directory.resolve(strict=True) for directory in args.extra_include)]
     if args.usb_osal:
         includes.append(rtos / "lib/third/CherryUSB/common")
     cpu = ["-mcpu=cortex-m7", "-mthumb", "-mfpu=fpv5-d16", "-mfloat-abi=hard",
@@ -207,6 +214,7 @@ def build(args):
                      f"-DH743_TEST_ICACHE={int(args.icache == 'on')}",
                      f"-DH743_TEST_DCACHE={int(args.dcache == 'on')}",
                      f"-DH743_TEST_DATA_DTCM={int(args.data_memory == 'dtcm')}",
+                     f"-DH743_NATIVE_LIBC_HEAP={int(args.native_libc_heap)}",
                      f"-DRTOS_CONFIG_USE_BASEPRI={int(args.critical_mask == 'basepri')}",
                      f"-DRTOS_CONFIG_ASSERT_ENABLED={int(not args.disable_assertions)}",
                      *(f"-D{value}" for value in args.define), *(f"-I{path}" for path in includes)]
@@ -223,6 +231,11 @@ def build(args):
         for index, source in enumerate(sources):
             destination = objects_dir / f"{index:03d}_{source.stem}.o"
             flags = ["-std=gnu11", "-Wall"] if source.suffix == ".c" else []
+            if source.suffix == ".c" and args.nano_headers:
+                flags.append("--specs=nano.specs")
+            if args.native_libc_heap and source == libc_glue:
+                # Keep board I/O syscalls while dropping its now-unused heap with --gc-sections.
+                flags.append("-D_sbrk=h743_unused_board_sbrk")
             if source.suffix == ".c" and (source in test_sources or source in core_sources
                                           or source.parent == HIL / "cubeh7"):
                 flags += ["-Wextra", "-Werror"]
@@ -241,6 +254,7 @@ def build(args):
         size = run([tool("size"), elf], log)
 
     headers = {path for directory in includes for path in directory.glob("*.h")}
+    headers.update(path for directory in args.extra_include for path in directory.resolve().rglob("*.h"))
     inputs = sorted({*sources, *headers, startup_source, linker_source, Path(__file__).resolve()})
     report = {"compiler": compiler_version, "arguments": vars(args), "compile_flags": compile_flags,
               "vectors": check_vectors(image, symbols, args.vector), "size": size,

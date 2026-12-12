@@ -13,6 +13,14 @@ REGION_ALIAS("RAM_DATA", DTCM);
 REGION_ALIAS("RAM_DATA", AXI);
 #endif
 
+#if H743_NATIVE_LIBC_HEAP
+#if HEAP_STUDY_DTCM
+REGION_ALIAS("RAM_LIBC_HEAP", DTCM);
+#else
+REGION_ALIAS("RAM_LIBC_HEAP", AXI);
+#endif
+#endif
+
 _estack = ORIGIN(DTCM) + LENGTH(DTCM);
 
 SECTIONS
@@ -65,6 +73,17 @@ SECTIONS
     *(.h743_axi_bench .h743_axi_bench.*)
     . = ALIGN(32);
   } > AXI
+#if H743_NATIVE_LIBC_HEAP
+  .h743_libc_heap (NOLOAD) : ALIGN(32) {
+    __h743_libc_heap_start__ = .;
+    . += 32K;
+    __h743_libc_heap_end__ = .;
+  } > RAM_LIBC_HEAP
+  ASSERT((__h743_libc_heap_start__ & 31) == 0, "libc heap must be 32 B aligned")
+#if HEAP_STUDY_DTCM
+  ASSERT(__h743_libc_heap_end__ <= _estack - 0x4000, "libc heap must leave 16 KiB for MSP")
+#endif
+#endif
   ASSERT(_dtcm_used <= _estack - 0x4000, "DTCM must leave 16 KiB for MSP")
   /DISCARD/ : { *(.note.GNU-stack) }
 }

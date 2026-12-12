@@ -14,8 +14,14 @@
 #define INDUSTRY_ZEPHYR_ARENA_SIZE (32U * 1024U)
 #define INDUSTRY_ZEPHYR_ALIGNMENT 8U
 
-static _Alignas(INDUSTRY_ZEPHYR_ALIGNMENT) uint8_t s_industry_arena[INDUSTRY_ZEPHYR_ARENA_SIZE];
+static _Alignas(INDUSTRY_ZEPHYR_ALIGNMENT)
+uint8_t s_industry_arena[INDUSTRY_ZEPHYR_ARENA_SIZE] HEAP_STUDY_ARENA;
 static struct sys_heap s_industry_heap;
+
+const void *industry_heap_arena(void)
+{
+    return s_industry_arena;
+}
 
 bool industry_heap_init(void)
 {

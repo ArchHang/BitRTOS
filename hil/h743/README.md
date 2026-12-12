@@ -1,6 +1,6 @@
 # STM32H743 实板验证
 
-本目录用 H743 的启动代码、时钟和 USART1 构建隔离测试镜像。RTOS 默认取本工程 `RTOS/`，
+本目录用 H743 的启动代码、时钟和 USART1 构建隔离测试镜像。RTOS 默认取本工程 `BitRTOS/`，
 `--rtos-root` 可以指定另一份源码做同板对照。链接目标是 Cortex-M7、FPv5-D16 hard-float。
 
 ## 板级输入
@@ -97,7 +97,7 @@ python -B hil/h743/build.py @bsp --out-dir "$batch/images/production" --opt O2 `
     --define PRODUCTION_STRESS_SEED=3735928559U --define PRODUCTION_STRESS_QUEUE_CAPACITY=8U
 ```
 
-基线使用 `--rtos-root` 指向 `c11450f` 提交的 `RTOS/`。同一夹具和配置下，基线自删回归预期
+基线使用 `--rtos-root` 指向 `c11450f` 提交的旧目录 `RTOS/`。同一夹具和配置下，基线自删回归预期
 出现 `created=40`、`idle_switches=0`，IRQ 恢复回归预期 `low_first=32`，关闭时间片的
 边界回归预期在 `lowest_priority_forever` 失败。检查完整负对照后再运行修复版。
 边界夹具可用 `--define H743_BOUNDARY_ROUNDS=128U` 扩展队列满载、发送超时和代次重建轮数。
