@@ -1,0 +1,136 @@
+{
+  "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 11.3.rel1.20230912-1600) 11.3.1 20220712",
+  "kernel_units": [
+    "RTOS/Core/Src/rtos_kernel.c",
+    "RTOS/Core/Src/rtos_sched.c",
+    "RTOS/Core/Src/rtos_task.c",
+    "RTOS/Core/Src/rtos_wait.c",
+    "RTOS/IPC/rtos_event.c",
+    "RTOS/IPC/rtos_mutex.c",
+    "RTOS/IPC/rtos_queue.c",
+    "RTOS/IPC/rtos_sem.c",
+    "RTOS/Memory/rtos_heap.c",
+    "RTOS/Memory/rtos_mempool.c",
+    "RTOS/Services/rtos_perf.c",
+    "RTOS/Services/rtos_timer.c",
+    "RTOS/Services/rtos_watchdog.c"
+  ],
+  "common": [
+    "-std=gnu11",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fno-common",
+    "-fno-lto",
+    "-mthumb",
+    "-DRTOS_CONFIG_USE_USB=0",
+    "-IRTOS/Core/Inc",
+    "-IRTOS/Core/Private"
+  ],
+  "images": [
+    {
+      "elf": "ARM_CM0_O0.elf",
+      "sha256": "673e8dd4eb7e0041c8a301d5a55bc3a05038b9ee75c700820abada8424a367e6",
+      "flags": [
+        "-mcpu=cortex-m0",
+        "-mfloat-abi=soft",
+        "-O0",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM0_O3.elf",
+      "sha256": "dc942f0b8cce1f5f958c9f06c141902762d27c9a76c97dd908eb468f272fe147",
+      "flags": [
+        "-mcpu=cortex-m0",
+        "-mfloat-abi=soft",
+        "-O3",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM0PLUS_O0.elf",
+      "sha256": "97deab67bc87a67650f6036c6ecab0df75caf4a7d43c955a68fc2614faae4330",
+      "flags": [
+        "-mcpu=cortex-m0plus",
+        "-mfloat-abi=soft",
+        "-O0",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM0PLUS_O3.elf",
+      "sha256": "99644b90ce481dea87d84f66e16f1af42915662ca7e2174723162b75dadaab20",
+      "flags": [
+        "-mcpu=cortex-m0plus",
+        "-mfloat-abi=soft",
+        "-O3",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM3_O0.elf",
+      "sha256": "3d00ed0fc5a7305976062fee47d612c221a214c6ec75c5531746ef0926adf6dc",
+      "flags": [
+        "-mcpu=cortex-m3",
+        "-mfloat-abi=soft",
+        "-O0",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM3_O3.elf",
+      "sha256": "24acdb04ebf82f80bc31283c567206ec84c72e91fc2cf8273c3154fa5092a7bc",
+      "flags": [
+        "-mcpu=cortex-m3",
+        "-mfloat-abi=soft",
+        "-O3",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM4_O0.elf",
+      "sha256": "9edc590f8963bbdb7e561da5598574d232c6b710d06be5885d3ea3cdb81e38b2",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfloat-abi=soft",
+        "-O0",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM4_O3.elf",
+      "sha256": "a702a934a06c2039ae07095d285270d1c5da2b15921116cab1f68c9ecebd7c2d",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfloat-abi=soft",
+        "-O3",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_O0.elf",
+      "sha256": "14735d6f1ff954385767519b6ddc80caf7e163901b975ecb09e443d6066c222b",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O0",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_O3.elf",
+      "sha256": "2aaa3766483df6c1141c7a73a7fc63ca9db55ce3458d61a435e6eb2463aa6c32",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O3",
+        "-DRTOS_CONFIG_NVIC_PRIO_BITS=4"
+      ]
+    }
+  ],
+  "rejected": [],
+  "hardware_run": false
+}

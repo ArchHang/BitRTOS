@@ -1,0 +1,72 @@
+{
+  "passed": false,
+  "board": {
+    "bytes": 4192,
+    "sha256": "847d3dcdcbae0d04ede1215cbd1d27e6c205694c89fb8502a2a7c569b3f4292d",
+    "complete": false,
+    "header": {
+      "magic": 1381390129,
+      "boot_count": 2,
+      "boot_inverse": 4294967293,
+      "reset_csr": 335544320,
+      "previous_stage": 4,
+      "previous_done": 0,
+      "previous_sent_bytes": 361,
+      "stage": 4,
+      "checks": 6,
+      "failed_checks": 0,
+      "requests": 11,
+      "requested_bytes": 361,
+      "successes": 11,
+      "sent_bytes": 361,
+      "failures": 0,
+      "overflow_bytes": 0,
+      "stored_bytes": 361,
+      "last_status": 0,
+      "last_size": 29,
+      "in_flight": 0,
+      "done": 0,
+      "previous_requests": 11,
+      "previous_failures": 0,
+      "previous_reset_csr": 67108864
+    },
+    "stage_name": "mutex_expiry",
+    "last_status_name": "HAL_OK",
+    "errors": [
+      "internal reset interrupted the previous review run",
+      "board did not finish the DONE stage",
+      "expected 42 checks and zero failures"
+    ],
+    "payload": {
+      "bytes": 361,
+      "sha256": "31cb87218e7bea43f0388369dfa81fe4144ed0698ced06073acca1f70a4b2d7c",
+      "start_records": 1,
+      "done_records": 0,
+      "complete": false,
+      "errors": [
+        "line 12: capture truncated"
+      ]
+    }
+  },
+  "uart": {
+    "bytes": 722,
+    "sha256": "e7fa069da2ba733f5a60ecc5178df28c19179ceed8064f9430fd41fcd559b83e",
+    "start_records": 2,
+    "done_records": 0,
+    "complete": false,
+    "errors": [
+      "line 12: unexpected record 'System init done'"
+    ]
+  },
+  "comparison": {
+    "equal": false,
+    "issues": [
+      "duplicate"
+    ],
+    "first_difference": 361,
+    "uart_byte": 83,
+    "board_byte": null,
+    "uart_minus_stored_bytes": 361,
+    "repeated_prefix_bytes": 361
+  }
+}

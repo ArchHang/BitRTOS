@@ -4,6 +4,7 @@ hil/**/*.json -text -whitespace
 hil/**/*.log -text -whitespace
 hil/**/*.csv -text -whitespace
 hil/evidence/**/*.patch -text -whitespace
+hil/evidence/**/*.sram binary
 hil/evidence/**/replay/**/*.c -text whitespace=cr-at-eol
 hil/evidence/**/replay/**/*.h -text whitespace=cr-at-eol
 

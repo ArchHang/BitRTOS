@@ -1,0 +1,58 @@
+{
+  "passed": true,
+  "board": {
+    "bytes": 4192,
+    "sha256": "a2eb1d38d0fff3f2b4ff769b2cfd88ff1e13e5a57eb52f2b815ac092aed4139b",
+    "complete": true,
+    "header": {
+      "magic": 1381390129,
+      "boot_count": 1,
+      "boot_inverse": 4294967294,
+      "reset_csr": 67108864,
+      "previous_stage": 0,
+      "previous_done": 0,
+      "previous_sent_bytes": 0,
+      "stage": 9,
+      "checks": 42,
+      "failed_checks": 0,
+      "requests": 76,
+      "requested_bytes": 2464,
+      "successes": 76,
+      "sent_bytes": 2464,
+      "failures": 0,
+      "overflow_bytes": 0,
+      "stored_bytes": 2464,
+      "last_status": 0,
+      "last_size": 34,
+      "in_flight": 0,
+      "done": 1,
+      "previous_requests": 0,
+      "previous_failures": 0,
+      "previous_reset_csr": 0
+    },
+    "stage_name": "after_done",
+    "last_status_name": "HAL_OK",
+    "errors": [],
+    "payload": {
+      "bytes": 2464,
+      "sha256": "760a4d6a6e660b0e97ca45dc5e23d2f442ea5230b0d902c784961fea4a5187db",
+      "start_records": 1,
+      "done_records": 1,
+      "complete": true,
+      "errors": []
+    }
+  },
+  "uart": {
+    "bytes": 2464,
+    "sha256": "760a4d6a6e660b0e97ca45dc5e23d2f442ea5230b0d902c784961fea4a5187db",
+    "start_records": 1,
+    "done_records": 1,
+    "complete": true,
+    "errors": []
+  },
+  "comparison": {
+    "equal": true,
+    "first_difference": null,
+    "issues": []
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "tag": "smoke",
+  "started": "2026-12-12T12:01:56.3260745+08:00",
+  "finished": "2026-12-12T12:02:13.3991675+08:00",
+  "elf": "E:\\STM32_Project\\CubeIDE\\f446_rtos\\hil\\logs\\port12\\out\\firmware_smoke.elf",
+  "sha256": "F49DB9AC8EF0DE00DB3EADC46EAFD92FE949E64249B9879D6FE1E095B1F59D0F",
+  "port": "COM3",
+  "baud": 115200,
+  "flashed": true,
+  "terminator": "STRESS\\|DONE",
+  "terminator_seen": true,
+  "failure_lines": [],
+  "bytes": 14208,
+  "chunks": 129,
+  "stopwatch_hz": 10000000,
+  "uart_sha256": "706B93352A66D301E340F6C055A9513A194C8808DED3AE12391C6C447473C3C3",
+  "review_witness": false,
+  "accepted": true,
+  "capture_errors": []
+}

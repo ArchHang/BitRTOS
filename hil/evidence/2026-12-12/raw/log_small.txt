@@ -1,0 +1,19 @@
+System init done
+FEATURE|START|profile=1|guard=0|sleep=1|heap=2048|tcb=132
+FEATURE|sleep|ticks=235|us=235001|hal=235|irqs=3
+FEATURE|PASS|clock
+FEATURE|PASS|suppressed
+FEATURE|early|hits=24
+FEATURE|PASS|early_wake
+FEATURE|PASS|wd_null
+FEATURE|PASS|wd_invalid
+FEATURE|PASS|wd_init
+FEATURE|PASS|wd_forward
+FEATURE|PASS|wd_replay
+FEATURE|PASS|wd_exact
+FEATURE|PASS|wd_latched
+FEATURE|PASS|wd_isolated
+FEATURE|PASS|wd_recover
+FEATURE|PASS|wd_half
+FEATURE|PASS|wd_long_gap
+FEATURE|DONE|checks=14|failures=0

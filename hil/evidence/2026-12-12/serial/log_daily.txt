@@ -1,0 +1,17 @@
+System init done
+[I/USB] ========== dwc2 dcd params ==========
+[I/USB] CID:00002000
+[I/USB] GSNPSID:4f54320a
+[I/USB] GHWCFG1:00000000
+[I/USB] GHWCFG2:229ed520
+[I/USB] GHWCFG3:0200d1e8
+[I/USB] GHWCFG4:17f08030
+[I/USB] dwc2 has 6 endpoints and dfifo depth(32-bit words) is 320
+[I/USB] fifo0 size:0010, offset:00b0
+[I/USB] fifo1 size:0040, offset:00c0
+[I/USB] fifo2 size:0010, offset:0100
+[I/USB] fifo3 size:0010, offset:0110
+[I/USB] fifo4 size:0010, offset:0120
+[I/USB] fifo5 size:0010, offset:0130
+task 1 running
+task 0 running

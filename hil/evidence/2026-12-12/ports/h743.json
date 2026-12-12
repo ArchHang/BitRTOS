@@ -1,0 +1,16 @@
+{
+  "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 11.3.rel1.20230912-1600) 11.3.1 20220712",
+  "hardware_run": false,
+  "vector": "direct",
+  "opt": "O3",
+  "critical_mask": "basepri",
+  "vectors": {
+    "MSP": "0x20020000",
+    "Reset_Handler": "0x8004775",
+    "SysTick_Handler": "0x8000469",
+    "rtos_port_svc_handler": "0x80045c9",
+    "rtos_port_pend_sv_handler": "0x8004575"
+  },
+  "elf_sha256": "f76ea5f269ab71b59f4c0412b51e77b90e5b5624d564cc727ec1674e6f195756",
+  "bin_bytes": 38512
+}

@@ -1,0 +1,268 @@
+{
+  "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 11.3.rel1.20230912-1600) 11.3.1 20220712",
+  "kernel_units": [
+    "RTOS/Core/Src/rtos_kernel.c",
+    "RTOS/Core/Src/rtos_sched.c",
+    "RTOS/Core/Src/rtos_task.c",
+    "RTOS/Core/Src/rtos_wait.c",
+    "RTOS/IPC/rtos_event.c",
+    "RTOS/IPC/rtos_mutex.c",
+    "RTOS/IPC/rtos_queue.c",
+    "RTOS/IPC/rtos_sem.c",
+    "RTOS/Memory/rtos_heap.c",
+    "RTOS/Memory/rtos_mempool.c",
+    "RTOS/Services/rtos_perf.c",
+    "RTOS/Services/rtos_timer.c",
+    "RTOS/Services/rtos_watchdog.c"
+  ],
+  "common": [
+    "-std=gnu11",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fno-common",
+    "-fno-lto",
+    "-mthumb",
+    "-DRTOS_CONFIG_USE_USB=0",
+    "-IRTOS/Core/Inc",
+    "-IRTOS/Core/Private"
+  ],
+  "images": [
+    {
+      "elf": "ARM_CM0_O0.elf",
+      "sha256": "6c0d918a1c3a553e1b819bca3639fdfc772fb83e19cc9839be3b5923acfbe225",
+      "flags": [
+        "-mcpu=cortex-m0",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM0_O3.elf",
+      "sha256": "083b347b1d539118d20f719dafc831a9c9cbd9dc555d68ae36f82f16d255c5dc",
+      "flags": [
+        "-mcpu=cortex-m0",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM0PLUS_O0.elf",
+      "sha256": "de6929ca56b995d08fd7d45d7d38d6755ca74f63ed3e18a9f2976a0a124f9f7c",
+      "flags": [
+        "-mcpu=cortex-m0plus",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM0PLUS_O3.elf",
+      "sha256": "fef87954a9f30e1fc00c70ff4cc6306ee4c5343fa1891c4d9ba29b0aa1a55728",
+      "flags": [
+        "-mcpu=cortex-m0plus",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM3_O0.elf",
+      "sha256": "b8ab98fe7133c20dddde260e4476de6deceee7d4674d6f1da9cf6f88f51d3e47",
+      "flags": [
+        "-mcpu=cortex-m3",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM3_O3.elf",
+      "sha256": "242646074dddf1d9b8d032a66cf91087fd9164afc453e83048ab6fb2f4ea4d05",
+      "flags": [
+        "-mcpu=cortex-m3",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM4_O0.elf",
+      "sha256": "ab94b641a3eacef7da230df68961fc6857bb59501b31e285a61b4e0d8feba621",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM4_O3.elf",
+      "sha256": "246e9c5782886f46d0735a3628f474236be14b978977ad266d82da41a4f1c54b",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_O0.elf",
+      "sha256": "f9ba944a78e49d0731c71593e1e7b54865d328b5843ee682d9421fcb81adca36",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_O3.elf",
+      "sha256": "813a3f4040068ebb45c024807d1887675ae2318313a724d94af692194f71ee43",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM7_O0.elf",
+      "sha256": "7da2b5026e1fb89216851ff3d101d3d748f00992c13bd96dc00ea4438546236c",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM7_O3.elf",
+      "sha256": "f3cd7e89325fd7385530128bfb997411f646c53806f7164ddf46b76c6b6875e1",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM7F_O0.elf",
+      "sha256": "a790719fea32650db6c4d2cbe524a848a8d800df124a5e135c8a099ba120a437",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfpu=fpv5-d16",
+        "-mfloat-abi=hard",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM7F_O3.elf",
+      "sha256": "bfb630a958f2a549693cb977ae1790c54160586593aedccbd72a98697d55a954",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfpu=fpv5-d16",
+        "-mfloat-abi=hard",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM23_O0.elf",
+      "sha256": "10127ce54b429012d646d81c94317a20f16e7dd66cc169407f1283418ca136ad",
+      "flags": [
+        "-mcpu=cortex-m23",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM23_O3.elf",
+      "sha256": "f390078bf267a408468cbc34ca61e28503a3de086a933dcc2bb9f46a05833d0f",
+      "flags": [
+        "-mcpu=cortex-m23",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM33_O0.elf",
+      "sha256": "5e15d867b8e2e7f46076c26c239d084543ab83e94c405db7a04a825bd4945ef1",
+      "flags": [
+        "-mcpu=cortex-m33",
+        "-mfloat-abi=soft",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM33_O3.elf",
+      "sha256": "aaabf0422f3cf1c91f77e3b04fb51ca0119aa113217d0925c589ba9ce8b67b34",
+      "flags": [
+        "-mcpu=cortex-m33",
+        "-mfloat-abi=soft",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM33F_O0.elf",
+      "sha256": "fdbb68690900d58184da6d425ef2efc92562a15ba37d34e1cc0b3ae2be6cc808",
+      "flags": [
+        "-mcpu=cortex-m33",
+        "-mfpu=fpv5-sp-d16",
+        "-mfloat-abi=hard",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM33F_O3.elf",
+      "sha256": "8a64fcab8f5d07939358b456608181e31ef802976cf0d4327c992d48da323703",
+      "flags": [
+        "-mcpu=cortex-m33",
+        "-mfpu=fpv5-sp-d16",
+        "-mfloat-abi=hard",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_CM7F_m4_O0.elf",
+      "sha256": "2bf7555cc2f0b719f03b0363cca57ed7f7a424d819578fa0453e01eeb37909e9",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_CM7F_m4_O3.elf",
+      "sha256": "2339f48a4101e031a82092f5e176cd8f93bd3de9cbc08bf07b57490f64edc750",
+      "flags": [
+        "-mcpu=cortex-m4",
+        "-mfpu=fpv4-sp-d16",
+        "-mfloat-abi=hard",
+        "-O3"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_CM7F_m7_O0.elf",
+      "sha256": "64e2d635b672a961091dd88ac11acee5d1e2fe5a5c47b6aca3212755d6df8b4d",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfpu=fpv5-d16",
+        "-mfloat-abi=hard",
+        "-O0"
+      ]
+    },
+    {
+      "elf": "ARM_CM4F_CM7F_m7_O3.elf",
+      "sha256": "21da9fe6d145f57f223c7a51ad9f5fff3145b5e9cadcd25e84c966d17828aea3",
+      "flags": [
+        "-mcpu=cortex-m7",
+        "-mfpu=fpv5-d16",
+        "-mfloat-abi=hard",
+        "-O3"
+      ]
+    }
+  ],
+  "rejected": [
+    "ARM_CM0: -mcpu=cortex-m3 -mfloat-abi=soft",
+    "ARM_CM4F: -mcpu=cortex-m4 -mfloat-abi=soft",
+    "ARM_CM0: -mcpu=cortex-m0 -mfloat-abi=soft -DRTOS_CONFIG_USE_BASEPRI=1",
+    "ARM_CM23: -mcpu=cortex-m23 -mfloat-abi=soft -DRTOS_CONFIG_PERF_USE_DWT=1",
+    "ARM_CM33: -mcpu=cortex-m33 -mfloat-abi=soft -DRTOS_CONFIG_MPU_STACK_GUARD=1",
+    "ARM_CM33: -mcpu=cortex-m33 -mfloat-abi=soft -mcmse",
+    "ARM_CM3: -mcpu=cortex-m3 -mfloat-abi=soft -DRTOS_CONFIG_NVIC_PRIO_BITS=1"
+  ],
+  "hardware_run": false
+}

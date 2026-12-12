@@ -1,0 +1,2 @@
+System init done
+task 0 running

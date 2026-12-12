@@ -1,0 +1,13 @@
+{
+  "tag": "smoke_final",
+  "started": "2026-12-12T10:45:29.8528593+08:00",
+  "finished": "2026-12-12T10:45:46.6335870+08:00",
+  "elf": "E:\\STM32_Project\\CubeIDE\\f446_rtos\\hil\\logs\\r1212\\fixed\\Debug\\f446_rtos.elf",
+  "sha256": "52EEEA24B010ADE3FFA3C6FFCCA5BBAE1239813014E2C6D96122BBDB72678ACA",
+  "port": "COM3",
+  "baud": 115200,
+  "flashed": true,
+  "terminator": "STRESS\\|DONE",
+  "terminator_seen": true,
+  "failure_lines": []
+}

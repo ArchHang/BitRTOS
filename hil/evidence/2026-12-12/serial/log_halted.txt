@@ -1,0 +1,22 @@
+System init done
+REVIEW|START|tcb=140|node=48|kernel=240
+REVIEW|PASS|prestart_owner
+RIPC|outside|before=184205|after=184205|busy_x100=0
+REVIEW|PASS|outside_fixture
+REVIEW|PASS|outside_cpu
+RIPC|snapshot|basic=0|rows=18|n=32|avg=31601
+REVIEW|PASS|full_rows
+RIPC|snapshot|basic=1|rows=18|n=32|avg=1667
+REVIEW|PASS|basic_rows
+REVIEW|PASS|outside_cleanup
+System init done
+REVIEW|START|tcb=140|node=48|kernel=240
+REVIEW|PASS|prestart_owner
+RIPC|outside|before=184205|after=184205|busy_x100=0
+REVIEW|PASS|outside_fixture
+REVIEW|PASS|outside_cpu
+RIPC|snapshot|basic=0|rows=18|n=32|avg=31601
+REVIEW|PASS|full_rows
+RIPC|snapshot|basic=1|rows=18|n=32|avg=1667
+REVIEW|PASS|basic_rows
+REVIEW|PASS|outside_cleanup

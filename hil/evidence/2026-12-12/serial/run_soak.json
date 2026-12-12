@@ -1,0 +1,20 @@
+{
+  "tag": "soak",
+  "started": "2026-12-12T11:32:44.6529934+08:00",
+  "finished": "2026-12-12T11:33:01.6050011+08:00",
+  "elf": "E:\\STM32_Project\\CubeIDE\\f446_rtos\\hil\\logs\\r1212_serial\\fixed\\Debug\\f446_rtos.elf",
+  "sha256": "B54FEAF8985E48EB89BE4ED9F14F5EAE316CDEB809B6DA0E45F1D2954CC7CFEB",
+  "port": "COM3",
+  "baud": 115200,
+  "flashed": true,
+  "terminator": "STRESS\\|DONE",
+  "terminator_seen": true,
+  "failure_lines": [],
+  "bytes": 14204,
+  "chunks": 134,
+  "stopwatch_hz": 10000000,
+  "uart_sha256": "1C317094419AD5446A05BDD8442BF9D15AD574BBBC9851127F6BFA01BAD32FFC",
+  "review_witness": false,
+  "accepted": true,
+  "capture_errors": []
+}

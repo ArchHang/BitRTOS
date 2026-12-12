@@ -1,0 +1,14 @@
+System init done
+STARTUP|BEGIN|clock=168000000|tick_hz=100
+STARTUP|probe_create|PASS
+STARTUP|one_cycle|PASS
+STARTUP|zero_clock|PASS
+STARTUP|less_than_one_cycle|PASS
+STARTUP|reload_overflow|PASS
+STARTUP|probe_delete|PASS
+STARTUP|valid_start|PASS
+STARTUP|init_repeated|PASS
+STARTUP|start_repeated|PASS
+STARTUP|version|PASS
+STARTUP|valid_tick_progress|PASS
+STARTUP|DONE|pass=11|fail=0
