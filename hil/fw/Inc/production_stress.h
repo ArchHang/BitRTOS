@@ -6,8 +6,8 @@
  * its zero-based sequence only after a successful queue send. No heap allocation
  * is performed by the workload. The caller creates the controller task.
  */
-#ifndef F446_RTOS_HIL_FW_INC_PRODUCTION_STRESS_H_
-#define F446_RTOS_HIL_FW_INC_PRODUCTION_STRESS_H_
+#ifndef BITRTOS_HIL_FW_INC_PRODUCTION_STRESS_H_
+#define BITRTOS_HIL_FW_INC_PRODUCTION_STRESS_H_
 
 #include <stdint.h>
 
@@ -41,4 +41,4 @@ uint32_t production_stress_checksum(const production_packet_t *packet);
  */
 void production_stress_task(void *arg);
 
-#endif /* F446_RTOS_HIL_FW_INC_PRODUCTION_STRESS_H_ */
+#endif /* BITRTOS_HIL_FW_INC_PRODUCTION_STRESS_H_ */

@@ -2,9 +2,9 @@
 function Get-RefactorSourceManifest {
     param([string] $ProjectRoot)
     $paths = New-Object System.Collections.Generic.List[string]
-    foreach ($relative in @('RTOS','Core','hil/fw')) {
+    foreach ($relative in @('BitRTOS','Core','hil/fw')) {
         Get-ChildItem -LiteralPath (Join-Path $ProjectRoot $relative) -Recurse -File |
-            Where-Object { $_.Extension -in @('.c','.h','.s','.S') } |
+            Where-Object { $_.Extension -in @('.c','.h','.s','.inc') } |
             ForEach-Object { $paths.Add($_.FullName) }
     }
     Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'hil/templates') -File |

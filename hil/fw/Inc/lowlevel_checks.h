@@ -5,8 +5,8 @@
  * 数组项是 IEEE-754 寄存器的原始 32 位模式，禁止用浮点运算代替逐位比较。
  * 控制任务初始化 expected；探针任务独占 observed；共享进度在临界区内访问。
  */
-#ifndef F446_RTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_
-#define F446_RTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_
+#ifndef BITRTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_
+#define BITRTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_
 
 #include <stdint.h>
 
@@ -70,4 +70,4 @@ void lowlevel_fpu_probe_finish(lowlevel_fpu_context_t *context);
 }
 #endif
 
-#endif /* F446_RTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_ */
+#endif /* BITRTOS_HIL_FW_INC_LOWLEVEL_CHECKS_H_ */

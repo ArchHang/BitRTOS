@@ -14,8 +14,8 @@ param(
     [string] $Tag  = 'repro'
 )
 $ErrorActionPreference = 'Stop'
-$hil  = 'E:\STM32_Project\CubeIDE\f446_rtos\hil'
-$ROOT = 'E:\STM32_Project\CubeIDE\f446_rtos'
+$hil  = $PSScriptRoot
+$ROOT = Split-Path -Parent $PSScriptRoot
 $logs = Join-Path $hil 'logs'
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 $want = @($Only -split ',' | ForEach-Object { $_.Trim() })
@@ -31,7 +31,7 @@ function Invoke-Hil {
     }
     if ($LASTEXITCODE -ne 0) { $b | Select-Object -Last 10 | ForEach-Object { Write-Host $_ }; throw "BUILD FAILED ($Name)" }
     $pArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',"$hil\run_hil.ps1",
-              '-Elf',"$ROOT\Debug\f446_rtos.elf",'-Tag',$Name,'-Seconds',"$Seconds",'-Terminator',$Terminator)
+              '-Elf',"$ROOT\Debug\BitRTOS.elf",'-Tag',$Name,'-Seconds',"$Seconds",'-Terminator',$Terminator)
     if ($ReplyOn -ne '') { $pArgs += @('-ReplyOn',$ReplyOn,'-Reply','X') }
     $null = & powershell.exe @pArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw "HIL failed or incomplete: $Name" }

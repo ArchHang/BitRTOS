@@ -2,8 +2,8 @@
  * @file production_soak_usb.h
  * @brief Long-run USB export and acknowledgement stage for the F446 fixture.
  */
-#ifndef F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_
-#define F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_
+#ifndef BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_
+#define BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_
 
 #include <stdint.h>
 
@@ -30,4 +30,4 @@ rtos_status_t production_soak_usb_commit(uint32_t sequence, uint32_t digest);
  */
 rtos_status_t production_soak_usb_finish(void);
 
-#endif /* F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_ */
+#endif /* BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_USB_H_ */

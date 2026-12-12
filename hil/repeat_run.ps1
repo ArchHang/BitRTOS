@@ -2,7 +2,7 @@
 # Flash the same ELF N times and report whether the output lines are stable.
 # The reference reports claim byte-identical repeats, so this is the determinism check.
 param(
-    [string] $Elf = 'E:\STM32_Project\CubeIDE\f446_rtos\Debug\f446_rtos.elf',
+    [string] $Elf = (Join-Path $PSScriptRoot '..\Debug\BitRTOS.elf'),
     [string] $Tag = 'bm',
     [int]    $Runs = 3,
     [int]    $Seconds = 40,
@@ -11,7 +11,7 @@ param(
     [string] $ReplyOn = ''
 )
 $ErrorActionPreference = 'Stop'
-$hil = 'E:\STM32_Project\CubeIDE\f446_rtos\hil'
+$hil = $PSScriptRoot
 $out = Join-Path $hil 'logs'
 if (-not (Test-Path $out)) { New-Item -ItemType Directory -Path $out | Out-Null }
 $Elf = [System.IO.Path]::GetFullPath($Elf)

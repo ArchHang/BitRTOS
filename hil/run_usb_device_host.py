@@ -26,13 +26,16 @@ CASES = ("queue-full", "thread-full", "controller-fail", "media", "transport", "
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-root", type=Path, default=ROOT, help="Root containing RTOS/")
+    parser.add_argument("--source-root", type=Path, default=ROOT, help="Root containing BitRTOS/")
     parser.add_argument("--cc", default="gcc", help="Native GCC executable")
     parser.add_argument("--opt", choices=("O0", "O2", "O3"), default="O2")
     parser.add_argument("--readonly", action="store_true", help="Compile with MSC media read-only")
     parser.add_argument("--evidence-dir", type=Path, help="Preserve this run's binary and build record")
     args = parser.parse_args()
-    rtos = args.source_root.resolve() / "RTOS"
+    source_root = args.source_root.resolve()
+    rtos = source_root / "BitRTOS"
+    if source_root != ROOT and not rtos.is_dir():
+        rtos = source_root / "RTOS"  # Pre-rename negative controls.
     cherry = rtos / "lib/third/CherryUSB"
     includes = [rtos / "Core/Inc", rtos / "Core/Private", *(cherry / folder for folder in (
         "common", "core", "class/cdc", "class/hid", "class/msc", "port/dwc2"))]

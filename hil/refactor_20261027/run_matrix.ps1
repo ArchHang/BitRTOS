@@ -24,7 +24,7 @@ $indexPath = Join-Path $evidenceRoot $indexName
 if (Test-Path -LiteralPath $indexPath) { throw "Existing result index: $indexPath" }
 $buildScript = Join-Path $projectRoot 'hil/build_fw.ps1'
 $runScript = Join-Path $projectRoot 'hil/run_hil.ps1'
-$firmware = Join-Path $projectRoot 'Debug/f446_rtos.elf'
+$firmware = Join-Path $projectRoot 'Debug/BitRTOS.elf'
 $results = New-Object System.Collections.Generic.List[object]
 $variants = @(
     @{ name='am'; prefix='AM'; variant='adversarial_mutex'; pass=910; cases=15 },

@@ -1,5 +1,5 @@
 # hil\build_fw.ps1
-# Build one firmware variant of the f446_rtos project.
+# Build one firmware variant of the BitRTOS project.
 #
 # The variant is chosen purely by preprocessing macros (-DFIRMWARE_*), so no
 # source file has to be edited between runs. hil\restore_project.ps1 puts the
@@ -24,6 +24,12 @@ param(
     [switch] $UseVectorWrappers,
     [switch] $Cooperative,
     [switch] $PerfHotpath,
+    [switch] $ReviewBaseline,
+    [switch] $ReviewWitness,
+    [ValidateSet('none','busy','reboot','reboot_stall')][string] $ReviewFault = 'none',
+    [ValidateRange(0,4)][int] $Profile = 0,
+    [switch] $Tickless,
+    [switch] $StackGuard,
     [ValidateSet(115200,460800,921600)][uint32] $UartBaud = 115200,
     [ValidateSet('O2','O3')][string] $UartModelOptimization = 'O2',
     [ValidateSet('task','fpu','isr')][string] $FaultContext = 'task',
@@ -55,6 +61,20 @@ $soakDuration = if ($SoakSmoke) { 12 } else { $SoakSeconds }
 # exclude : Core/Src translation units dropped from this variant
 # extra   : source basenames copied hil\fw\Src -> hil\fwsrc and compiled
 $VARIANTS = @{
+    features = @{
+        desc = 'Profile, timer phase, service fence, progress watchdog, idle and MPU'
+        flags = @('FIRMWARE_AUDIT=1','FIRMWARE_STATIC_AUDIT=1','FIRMWARE_USB_APP=0',
+            'FIRMWARE_FAULT_TASKS=0','FIRMWARE_APP_TASKS=0')
+        exclude = @('benchmark')
+        extra = @('review_features','review_watchdog')
+    }
+    review = @{
+        desc = 'Task lifetime, periodic phase, IPC, statistics and CDC readers'
+        flags = @('FIRMWARE_AUDIT=1','FIRMWARE_USB_APP=0',
+            'FIRMWARE_FAULT_TASKS=0','FIRMWARE_APP_TASKS=0')
+        exclude = @('benchmark')
+        extra = @('review_main','review_tasks','review_ipc','review_usb')
+    }
     portable_fixture = @{
         desc = 'Run one shared Cortex-M boundary fixture through the F446 audit entry'
         flags = @('FIRMWARE_AUDIT=1','FIRMWARE_USB_APP=0',
@@ -273,7 +293,7 @@ $VARIANTS = @{
         exclude = @('benchmark'); extra = @('audit_regressions','audit_ipc','audit_memory_timer','audit_usb_port','kern_port_rtos')
     }
     daily = @{
-        desc    = 'daily demo firmware (app tasks + HardFault tests + USB)'
+        desc    = 'daily demo firmware (app tasks + configured USB classes)'
         flags   = @(); exclude = @(); extra = @()
     }
     selftest = @{
@@ -363,6 +383,14 @@ if (-not $VARIANTS.ContainsKey($Variant)) {
     throw "unknown variant '$Variant'; known: $($VARIANTS.Keys -join ', ')"
 }
 $cfg = $VARIANTS[$Variant]
+if ($ReviewWitness) {
+    if ($Variant -ne 'review' -or $ReviewBaseline) {
+        throw 'ReviewWitness requires the current review variant'
+    }
+    $cfg.extra += 'review_serial'
+} elseif ($ReviewFault -ne 'none') {
+    throw 'ReviewFault is only available with ReviewWitness'
+}
 if ($Variant -ne 'production_soak' -and
     ($SoakSmoke -or $PSBoundParameters.ContainsKey('SoakSeconds'))) {
     throw 'Soak options require the production_soak variant'
@@ -408,6 +436,24 @@ Set-HilBuildRule -ProjectRoot $ROOT -DebugRoot $DBG -Relative 'AI/output/int8' -
 
 # These overrides are opt-in and are propagated to all kernel translation units.
 $configFlags = @()
+if ($ReviewWitness) {
+    $configFlags += '-DRTOS_HIL_REVIEW_WITNESS=1'
+    if ($ReviewFault -eq 'busy') { $configFlags += '-DRTOS_HIL_REVIEW_TX_FAIL=1' }
+    if ($ReviewFault -in @('reboot','reboot_stall')) {
+        $configFlags += '-DRTOS_HIL_REVIEW_REBOOT=1'
+    }
+    if ($ReviewFault -eq 'reboot_stall') { $configFlags += '-DRTOS_HIL_REVIEW_STALL=1' }
+}
+if ($Profile -ne 0) { $configFlags += "-DRTOS_CONFIG_PROFILE=$Profile" }
+if ($Tickless) { $configFlags += '-DRTOS_CONFIG_TICKLESS_IDLE=1' }
+if ($StackGuard) { $configFlags += '-DRTOS_CONFIG_MPU_STACK_GUARD=1' }
+if ($Variant -eq 'review') {
+    $configFlags += @('-DRTOS_CONFIG_PERF_HOTPATH_STATS=1','-DRTOS_HIL_AUDIT_PENDSV=1',
+        '-DRTOS_HIL_USB_CDC_CURSOR_TEST=1')
+    if (-not $ReviewBaseline) { $configFlags += '-DRTOS_REVIEW_FIXED=1' }
+} elseif ($ReviewBaseline) {
+    throw 'ReviewBaseline requires review'
+}
 if ($Variant -eq 'portable_fixture') {
     $configFlags += @("-DHIL_PORTABLE_ENTRY=$FixtureEntry", "-DHIL_PORTABLE_PRIORITY=$($FixturePriority)U")
     if ($FixtureDefines) {
@@ -436,7 +482,7 @@ $configArgs = $configFlags -join ' '
 
 # The audit injects a real syscall-priority IRQ at the PendSV decision window.
 # Keep this hook out of every production build and recompile on macro changes.
-foreach ($rule in @(Get-HilBuildRules | Where-Object { $_.Relative.StartsWith('RTOS/') })) {
+foreach ($rule in @(Get-HilBuildRules | Where-Object { $_.Relative.StartsWith('BitRTOS/') })) {
     $kernelTpl = Join-Path $HIL ('templates/' + $rule.Template)
     $kernelRaw = [System.IO.File]::ReadAllText($kernelTpl)
     if ($Variant -eq 'audit') {
@@ -444,7 +490,7 @@ foreach ($rule in @(Get-HilBuildRules | Where-Object { $_.Relative.StartsWith('R
     }
     if ($configArgs -ne '') { $kernelRaw = $kernelRaw.Replace('-DDEBUG', "-DDEBUG $configArgs") }
     $kernelRaw = $kernelRaw -replace '-O[0-3sg]\b', "-$Optimization"
-    if ($LinkTimeOptimization -and -not $rule.Relative.StartsWith('RTOS/Port/')) {
+    if ($LinkTimeOptimization -and -not $rule.Relative.StartsWith('BitRTOS/Port/')) {
         $kernelRaw = $kernelRaw.Replace("-$Optimization", "-$Optimization -flto")
     }
     Set-HilBuildRule -ProjectRoot $ROOT -DebugRoot $DBG -Relative $rule.Relative -Content $kernelRaw
@@ -452,6 +498,19 @@ foreach ($rule in @(Get-HilBuildRules | Where-Object { $_.Relative.StartsWith('R
 $auditLinkMk = Join-Path $DBG 'makefile'
 $auditLinkTpl = Join-Path $HIL 'templates/makefile.template'
 $auditLinkRaw = [System.IO.File]::ReadAllText($auditLinkTpl)
+if ($ReviewWitness) {
+    $auditLinkRaw = $auditLinkRaw.Replace('-T"../STM32F446RETX_FLASH.ld"',
+        '-Wl,--wrap=HAL_UART_Transmit -T"../hil/fw/review_serial.ld" -T"../STM32F446RETX_FLASH.ld"')
+    if (-not $auditLinkRaw.Contains('review_serial.ld')) { throw 'Missing review linker rule' }
+}
+if ($Variant -eq 'features') {
+    $auditLinkRaw = $auditLinkRaw.Replace('-Wl,--gc-sections',
+        '-Wl,--gc-sections -Wl,--wrap=rtos_sched_tick')
+}
+if ($Variant -eq 'review') {
+    $auditLinkRaw = $auditLinkRaw.Replace('-Wl,--gc-sections',
+        '-Wl,--gc-sections -Wl,--wrap=usbd_ep_start_read -Wl,--wrap=rtos_sched_tick -Wl,--wrap=usb_dc_low_level_init -Wl,--wrap=usbd_dwc2_delay_ms')
+}
 if ($LinkTimeOptimization) {
     $auditLinkRaw = $auditLinkRaw.Replace('arm-none-eabi-gcc -o', "arm-none-eabi-gcc -flto -$Optimization -o")
 }
@@ -548,7 +607,7 @@ foreach ($l in $lines) {
 
 if ($cfg.extra.Count -gt 0) {
     $rule = ($out | Where-Object { $_ -match '^\s*arm-none-eabi-gcc' } | Select-Object -First 1)
-    if ($Variant -in @('systick_empty_bench','task_registry_bench',
+    if ($Variant -in @('review','features','systick_empty_bench','task_registry_bench',
         'usb_cdc_cursor_regression','usb_osal_priority_regression',
         'wrap_ipc_regression','sem_wake_bench','timer_dispatch_bench','perf_snapshot_bench',
         'mutex_release_bench','tick_timeout_bench','pool_free_bench','adc_capture',
@@ -629,4 +688,4 @@ if ($code -ne 0) {
     exit 1
 }
 Write-Host "built '$Variant' OK -- $($cfg.desc); warnings=$warn"
-& "$TOOLS\arm-none-eabi-size.exe" (Join-Path $DBG 'f446_rtos.elf')
+& "$TOOLS\arm-none-eabi-size.exe" (Join-Path $DBG 'BitRTOS.elf')

@@ -559,7 +559,7 @@ void boundary_test_task(void *arg)
 
     rtos_task_delay(100U); /* 等系统与 USB 初始化稳定 */
 
-    printf("BT|META|f446_rtos boundary test|max_prio=%lu|min_stack=%lu|heap=%lu|tick_hz=%lu\r\n",
+    printf("BT|META|BitRTOS boundary test|max_prio=%lu|min_stack=%lu|heap=%lu|tick_hz=%lu\r\n",
            (unsigned long)RTOS_CONFIG_MAX_PRIORITIES, (unsigned long)96U,
            (unsigned long)RTOS_CONFIG_HEAP_SIZE, (unsigned long)RTOS_CONFIG_TICK_RATE_HZ);
 

@@ -6,8 +6,8 @@ param(
     [string] $Tag      = 'sc'
 )
 $ErrorActionPreference = 'Stop'
-$hil  = 'E:\STM32_Project\CubeIDE\f446_rtos\hil'
-$ROOT = 'E:\STM32_Project\CubeIDE\f446_rtos'
+$hil  = $PSScriptRoot
+$ROOT = Split-Path -Parent $PSScriptRoot
 $logs = Join-Path $hil 'logs'
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Path $logs | Out-Null }
 
@@ -18,7 +18,7 @@ foreach ($s in $Scenarios) {
     $b = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$hil\build_fw.ps1" -Variant scenario -Scenario $s 2>&1
     if ($LASTEXITCODE -ne 0) { Write-Host "BUILD FAILED s$s"; $b | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }; continue }
     $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$hil\run_hil.ps1" `
-            -Elf "$ROOT\Debug\f446_rtos.elf" -Tag "${Tag}_S$s" -Seconds $Seconds -Terminator 'SC\|DONE' 2>&1
+            -Elf "$ROOT\Debug\BitRTOS.elf" -Tag "${Tag}_S$s" -Seconds $Seconds -Terminator 'SC\|DONE' 2>&1
     $log = Join-Path $logs "log_${Tag}_S$s.txt"
     if (Test-Path $log) {
         $lines = @(Get-Content $log | Select-String -Pattern '^SC\|' | ForEach-Object { $_.Line.Trim() })

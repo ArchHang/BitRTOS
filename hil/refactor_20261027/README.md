@@ -2,19 +2,19 @@
 
 本目录保留源码重组后可用于新批次的构建、复杂 IPC、端口和生产负载脚本。
 目录名表示脚本建立日期，不表示执行时会切换到该日期的内核。源码布局见
-[RTOS 导览](../../RTOS/README.md)，总入口见 [hil/README.md](../README.md)。
+[BitRTOS 导览](../../BitRTOS/README.md)，总入口见 [hil/README.md](../README.md)。
 
 2026-10-28 按用户要求清退本目录旧 `evidence/`、源码身份清单和历史验收摘要，
-不再保留旧固件、IDE 临时工程、预检失败镜像和重复采样。脚本本轮保持原字节，
-没有编译固件、连接板卡或重新执行历史验收。原始输入已不在工程内，不能据历史
-叙述重新宣称整批通过，也不能将脚本保留本身当成运行结果。
+不再保留旧固件、IDE 临时工程、预检失败镜像和重复采样。2026-12-12 更名时只迁移
+现行构建和采集脚本。两个 Python 验收器仍以 10 月的目录与协议为准，需在对应历史
+版本使用，不能用来断言当前布局等价或整批通过。
 
 ## 1. 保留文件
 
 | 文件 | 用途 |
 |---|---|
 | `verify_layout.py` | 与 Git 基线 `6602f8fa1b9acb9b12ba27e17f2ffc4fbcb8b03f` 比较函数 token、全局声明、公开头、主函数、第三方源码和链接清单 |
-| `compile_checks.ps1` | 16 个自研 C 单元 × 屏蔽方式 × 断言 × O0/O2/O3，共 192 项严格编译，另有 M7 端口编译 |
+| `compile_checks.ps1` | 17 个自研 C 单元 × 2 种屏蔽方式 × 2 种断言设置 × O0/O2/O3，共 204 项严格编译，另有 1 项 M7 端口编译 |
 | `evidence_helpers.ps1` | 构建及采集前后记录固件、工程、模板和运行脚本的输入身份 |
 | `run_matrix.ps1` | 48 个复杂 IPC 镜像；`-RegistryOnly` 另选 12 个最大容量镜像 |
 | `run_port_matrix.ps1` | 屏蔽交错、阻塞返回、非法嵌套和 ISR 优先级矩阵 |
@@ -35,9 +35,6 @@
 本轮文件整理没有执行这些命令：
 
 ```powershell
-# 只读结构检查；需本地 Git 历史中仍有指定基线。
-python -B hil/refactor_20261027/verify_layout.py
-
 # 编译检查，不连接硬件。M7 项仅编译，不代表 M7 实板测试。
 powershell -NoProfile -File hil/refactor_20261027/compile_checks.ps1 `
     -OutDir hil/logs/rerun_YYYYMMDD/compile

@@ -9,19 +9,19 @@ $objectRoot = Join-Path $projectRoot 'Debug/refactor_compile_checks'
 New-Item -ItemType Directory -Path $evidenceRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $objectRoot -Force | Out-Null
 $compiler = 'E:\ST\STM32CubeIDE_1.13.2\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.11.3.rel1.win32_1.1.100.202309141235\tools\bin\arm-none-eabi-gcc.exe'
-$includes = @('RTOS/Core/Inc','RTOS/Core/Private','Core/Inc',
+$includes = @('BitRTOS/Core/Inc','BitRTOS/Core/Private','Core/Inc',
     'Drivers/STM32F4xx_HAL_Driver/Inc','Drivers/STM32F4xx_HAL_Driver/Inc/Legacy',
     'Drivers/CMSIS/Device/ST/STM32F4xx/Include','Drivers/CMSIS/Include',
-    'RTOS/lib/third/CherryUSB/core','RTOS/lib/third/CherryUSB/common',
-    'RTOS/lib/third/CherryUSB/class/cdc','RTOS/lib/third/CherryUSB/class/hid',
-    'RTOS/lib/third/CherryUSB/class/msc','RTOS/lib/third/CherryUSB/port/dwc2')
+    'BitRTOS/lib/third/CherryUSB/core','BitRTOS/lib/third/CherryUSB/common',
+    'BitRTOS/lib/third/CherryUSB/class/cdc','BitRTOS/lib/third/CherryUSB/class/hid',
+    'BitRTOS/lib/third/CherryUSB/class/msc','BitRTOS/lib/third/CherryUSB/port/dwc2')
 $includeArguments = @($includes | ForEach-Object { '-I' + (Join-Path $projectRoot $_) })
 $sources = @(foreach ($directory in @('Core/Src','IPC','Memory','Services','USB',
                                       'Port/GCC/ARM_CM4F_CM7F')) {
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot "RTOS/$directory") -Filter '*.c' -File |
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot "BitRTOS/$directory") -Filter '*.c' -File |
         Sort-Object Name | ForEach-Object { $_.FullName.Substring($projectRoot.Length + 1).Replace('\','/') }
 })
-if ($sources.Count -ne 16) { throw "Unexpected source count: $($sources.Count)" }
+if ($sources.Count -ne 17) { throw "Unexpected source count: $($sources.Count)" }
 $results = New-Object System.Collections.Generic.List[object]
 $matrix = @(foreach ($mask in @(0,1)) {
     foreach ($assertions in @(0,1)) {
@@ -54,7 +54,7 @@ foreach ($configuration in $matrix) {
     }
     Write-Host "Strict compile PASS mask=$($configuration.mask) assertions=$($configuration.assertions) optimization=$($configuration.optimization)"
 }
-$port = 'RTOS/Port/GCC/ARM_CM4F_CM7F/port.c'
+$port = 'BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c'
 $arguments = @('-mcpu=cortex-m7','-mthumb','-mfpu=fpv5-d16','-mfloat-abi=hard',
     '-std=gnu11','-Wall','-Wextra','-Werror','-O2','-DSTM32F446xx','-DUSE_HAL_DRIVER') +
     $includeArguments + @('-c',(Join-Path $projectRoot $port),

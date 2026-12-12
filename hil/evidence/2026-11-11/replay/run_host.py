@@ -13,7 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-CORE_HEADERS = ROOT / "RTOS/Core/Inc"
+CORE_HEADERS = ROOT / "BitRTOS/Core/Inc"
 PROFILES = {
     "o0": ("-O0",),
     "o2": ("-O2",),
@@ -75,8 +75,8 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     memory = HERE / "memory"
     ordered = HERE / "ordered"
-    memory_sources = (ROOT / "RTOS/Memory/rtos_heap.c", ROOT / "RTOS/Memory/rtos_mempool.c")
-    ordered_source = ROOT / "RTOS/Core/Src/rtos_wait.c"
+    memory_sources = (ROOT / "BitRTOS/Memory/rtos_heap.c", ROOT / "BitRTOS/Memory/rtos_mempool.c")
+    ordered_source = ROOT / "BitRTOS/Core/Src/rtos_wait.c"
     suites = {
         "memory": (
             ["-I", str(CORE_HEADERS), "-include", str(memory / "host_port.h"),

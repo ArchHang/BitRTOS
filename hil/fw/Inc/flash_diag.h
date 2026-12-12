@@ -4,8 +4,8 @@
  *
  * 回调在中断开启时运行，可阻塞和触发 PendSV。诊断不改变生产固件配置。
  */
-#ifndef F446_RTOS_HIL_FW_INC_FLASH_DIAG_H_
-#define F446_RTOS_HIL_FW_INC_FLASH_DIAG_H_
+#ifndef BITRTOS_HIL_FW_INC_FLASH_DIAG_H_
+#define BITRTOS_HIL_FW_INC_FLASH_DIAG_H_
 
 #include "rtos_types.h"
 
@@ -41,4 +41,4 @@ rtos_status_t flash_diag_run(flash_diag_benchmark_t benchmark_callback);
 }
 #endif
 
-#endif /* F446_RTOS_HIL_FW_INC_FLASH_DIAG_H_ */
+#endif /* BITRTOS_HIL_FW_INC_FLASH_DIAG_H_ */

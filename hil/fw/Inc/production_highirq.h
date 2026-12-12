@@ -7,8 +7,8 @@
  * Snapshot and lifetime operations use short PRIMASK sections to protect the
  * separate ISR-owned statistics; they preserve the caller's original PRIMASK.
  */
-#ifndef F446_RTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_
-#define F446_RTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_
+#ifndef BITRTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_
+#define BITRTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_
 
 #include <stdint.h>
 
@@ -105,4 +105,4 @@ void production_highirq_force_nested(void);
  */
 void TIM2_IRQHandler(void);
 
-#endif /* F446_RTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_ */
+#endif /* BITRTOS_HIL_FW_INC_PRODUCTION_HIGHIRQ_H_ */

@@ -7,8 +7,8 @@
  * critical section; the independent high-priority counters use saved PRIMASK.
  * Event bits are level flags, not counted messages.
  */
-#ifndef F446_RTOS_HIL_FW_INC_PRODUCTION_IRQ_H_
-#define F446_RTOS_HIL_FW_INC_PRODUCTION_IRQ_H_
+#ifndef BITRTOS_HIL_FW_INC_PRODUCTION_IRQ_H_
+#define BITRTOS_HIL_FW_INC_PRODUCTION_IRQ_H_
 
 #include <stdint.h>
 
@@ -89,4 +89,4 @@ rtos_status_t production_irq_snapshot(production_irq_snapshot_t *snapshot);
  */
 rtos_status_t production_irq_status(void);
 
-#endif /* F446_RTOS_HIL_FW_INC_PRODUCTION_IRQ_H_ */
+#endif /* BITRTOS_HIL_FW_INC_PRODUCTION_IRQ_H_ */

@@ -218,7 +218,7 @@ def check_heap_configurations(compile_args, executable, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", default=ROOT, type=Path,
-                        help="tree supplying RTOS/Memory and RTOS/Core/Inc")
+                        help="tree supplying BitRTOS/Memory and BitRTOS/Core/Inc")
     parser.add_argument("--cc", default="gcc", help="native GCC executable")
     parser.add_argument("--opt", choices=("O0", "O2", "O3"), default="O2")
     parser.add_argument("--lto-poll", choices=("visible", "stale"),
@@ -230,8 +230,11 @@ def main():
         parser.error("--lto-poll requires a Windows host compiler")
 
     source_root = args.source_root.resolve()
-    includes = source_root / "RTOS/Core/Inc"
-    sources = [source_root / "RTOS/Memory" / name for name in
+    kernel = source_root / "BitRTOS"
+    if source_root != ROOT and not kernel.is_dir():
+        kernel = source_root / "RTOS"  # Pre-rename negative controls.
+    includes = kernel / "Core/Inc"
+    sources = [kernel / "Memory" / name for name in
                ("rtos_heap.c", "rtos_mempool.c")]
     for path in [FIXTURE, includes / "rtos_config.h", *sources]:
         print(f"sha256={hashlib.sha256(path.read_bytes()).hexdigest()} {path}", flush=True)

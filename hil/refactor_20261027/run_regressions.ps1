@@ -16,7 +16,7 @@ if (Test-Path -LiteralPath (Join-Path $evidenceRoot "regressions_$Suite.json")) 
 }
 $buildScript = Join-Path $projectRoot 'hil/build_fw.ps1'
 $runScript = Join-Path $projectRoot 'hil/run_hil.ps1'
-$firmware = Join-Path $projectRoot 'Debug/f446_rtos.elf'
+$firmware = Join-Path $projectRoot 'Debug/BitRTOS.elf'
 $results = New-Object System.Collections.Generic.List[object]
 $cases = New-Object System.Collections.Generic.List[object]
 

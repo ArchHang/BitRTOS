@@ -2,8 +2,8 @@
  * @file production_soak_pipeline.h
  * @brief Bounded transactional processing driven by validated acquisition packets.
  */
-#ifndef F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_
-#define F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_
+#ifndef BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_
+#define BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_
 
 #include <stdint.h>
 
@@ -22,4 +22,4 @@ void production_soak_report(uint32_t elapsed_seconds);
 /** @brief Close admission, drain, recover resources and publish the terminal ledger. */
 rtos_status_t production_soak_finish(void);
 
-#endif /* F446_RTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_ */
+#endif /* BITRTOS_HIL_FW_INC_PRODUCTION_SOAK_PIPELINE_H_ */

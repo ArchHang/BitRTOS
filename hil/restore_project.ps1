@@ -56,6 +56,6 @@ if ($Rebuild) {
     New-Item -ItemType Directory -Path $buildLogDirectory -Force | Out-Null
     $b | Out-File -LiteralPath (Join-Path $buildLogDirectory 'build_restored_daily.txt') -Encoding utf8
     if ($code -ne 0) { $b | Select-Object -Last 10 | ForEach-Object { Write-Host $_ }; throw 'rebuild failed' }
-    & "$TOOLS\arm-none-eabi-size.exe" (Join-Path $DBG 'f446_rtos.elf')
+    & "$TOOLS\arm-none-eabi-size.exe" (Join-Path $DBG 'BitRTOS.elf')
 }
 Write-Host 'project restored'

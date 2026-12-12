@@ -23,15 +23,15 @@ AI/output/int8 \
 Core/Src \
 Core/Startup \
 Drivers/STM32F4xx_HAL_Driver/Src \
-RTOS/Core/Src \
-RTOS/IPC \
-RTOS/Memory \
-RTOS/Services \
-RTOS/USB \
-RTOS/Port/GCC/ARM_CM4F_CM7F \
-RTOS/lib/third/CherryUSB/class/cdc \
-RTOS/lib/third/CherryUSB/class/hid \
-RTOS/lib/third/CherryUSB/class/msc \
-RTOS/lib/third/CherryUSB/core \
-RTOS/lib/third/CherryUSB/port/dwc2
+BitRTOS/Core/Src \
+BitRTOS/IPC \
+BitRTOS/Memory \
+BitRTOS/Services \
+BitRTOS/USB \
+BitRTOS/Port/GCC/ARM_CM4F_CM7F \
+BitRTOS/lib/third/CherryUSB/class/cdc \
+BitRTOS/lib/third/CherryUSB/class/hid \
+BitRTOS/lib/third/CherryUSB/class/msc \
+BitRTOS/lib/third/CherryUSB/core \
+BitRTOS/lib/third/CherryUSB/port/dwc2
 

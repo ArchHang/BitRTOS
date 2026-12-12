@@ -1,14 +1,14 @@
-# 测试入口与文件管理
+# BitRTOS 测试入口与文件管理
 
 本目录保留当前测试夹具、构建模板、执行脚本和独立验收器。按任务选择入口，
 不要把旧批次目录名当成当前源码版本。API 文档与示例检查见
 [ai_docs/README.md](ai_docs/README.md)，架构说明见
 [rtos_design.md](../docs/rtos_design.md)。
 
-测试结论和归档范围按日期记录。本次交付所用验证入口、覆盖和结果见
-[工程交付报告](../docs/logs/2026-11-11.md#hardening-release)，长时间压力与加速回绕的
-结果见 [F446 长时并发与回绕回归](../docs/logs/2026-11-11.md#long-soak)。
-本批保留的 [实测证据与复跑入口](evidence/2026-11-11/README.md) 集中记录 F446、H743 及宿主结果。
+测试结论和归档范围按日期记录。参阅 [F446 加固、移植与更名](../docs/logs/2026-12-12.md)、
+[综合业务长压](../docs/logs/2026-12-02.md#production-soak)与
+[早期 F446、H743 及宿主证据](evidence/2026-11-11/README.md)。更名后构建产物为
+`Debug/BitRTOS.elf`，原始证据中的文件名和源码路径对应各自的历史版本。
 
 ## 1. 目录与职责
 
@@ -18,6 +18,7 @@ hil/
 ├── build_fw.ps1 / build_layout.ps1    变体构建及日常构建布局
 ├── run_hil.ps1                       SWD 下载、串口采集及结束条件检查
 ├── check_production_soak.py          全功能长压串口、时长和业务账本独立验收
+├── check_review.py                   定向回归、新功能与预期 MPU 故障的原始串口验收
 ├── repro_all.ps1                     常用回归组合入口
 ├── run_scenarios.ps1 / repeat_run.ps1 场景及重复运行辅助入口
 ├── restore_project.ps1               恢复日常构建规则，可选择重建
@@ -27,8 +28,10 @@ hil/
 ├── fw/                              权威测试源码，必须保留
 ├── templates/                       权威 make 模板，必须保留
 ├── h743/                            Cortex-M7 隔离 BSP、构建与受保护烧录/恢复
-├── evidence/2026-11-11/              必要原始文字证据、身份清单与离线验收器
-├── refactor_20261027/                当前布局的矩阵、编译与验收脚本
+├── ports/                           Cortex-M 端口构建与向量、指令检查
+├── heap_study/                      分配器对照、业务轨迹与中断延迟夹具
+├── evidence/                        按日期保存原始证据、身份清单与离线验收器
+├── refactor_20261027/                回归矩阵、严格编译与历史验收脚本
 ├── basepri_20261025/                 保留原字节的基础日志验收器
 ├── adversarial_20261025/             保留原字节的复杂并发日志验收器
 └── ai_docs/                         API 契约检查、示例编译及摘录核对
@@ -41,9 +44,8 @@ hil/
 
 运行时生成 `hil/logs/`、`hil/fwsrc/` 和工程根目录的 `Debug/`。
 `hil/fw/` 保存测试源码，`hil/fwsrc/` 保存构建时复制的变体文件。
-`hil/logs/` 不入库，保留的 ELF 统一以 `images/<标签>/firmware.elf` 为准；本轮清除了两个
-批次根目录的相同 ELF 副本。旧的一次性归档脚本仅记录当时汇编证据的过程，复跑采用本文的
-现行构建/采集入口与 `evidence/` 中的验收器。
+`hil/logs/` 不入库。复跑时使用新的输出目录，归档原始数据和必要的镜像身份后再清理中间文件。
+调试或符号化需要当次 ELF 时应单独保留，无法用重新构建的同名文件证明原件身份。
 
 ## 2. 选择入口
 
@@ -51,10 +53,12 @@ hil/
 |---|---|---|
 | 核对 API 文档、索引与本地链接 | `ai_docs/check_contracts.py` | 否 |
 | 编译独立 C 示例和支持实现 | `ai_docs/compile_examples.py` | 否，需 ARM GCC |
-| 核对源码重组的结构与历史基线 | `refactor_20261027/verify_layout.py` | 否，需保留 Git 基线 |
-| 16 个 RTOS C 单元的配置编译矩阵 | `refactor_20261027/compile_checks.ps1` | 否，需 ARM GCC |
+| 核对 10 月源码重组的历史布局 | `refactor_20261027/verify_layout.py` | 否，仅限对应的历史检出 |
+| 严格编译当前内核与移植层 | `refactor_20261027/compile_checks.ps1` | 否，需 ARM GCC |
+| 17 个自研 C 单元和示例的配置编译及部分链接 | [ai_docs/compile_examples.py](ai_docs/README.md) | 否，需 ARM GCC |
 | 常用功能、端口和复杂并发组合 | `repro_all.ps1` | 是 |
 | 同一固件至少 15 分钟的综合业务长压 | [production_soak](#production-soak) | 是 |
+| 生命周期、性能观测、内存池、USB、定时与栈保护 | [review 与 features](#review-features) | 采集需板卡，验收可离线 |
 | 复杂等待、继承、销毁窗口和容量矩阵 | `refactor_20261027/run_matrix.ps1` | 是 |
 | BASEPRI、阻塞返回、IRQ 优先级边界 | `refactor_20261027/run_port_matrix.ps1` | 是 |
 | 功能、生产负载、负向对照和长时间运行 | `refactor_20261027/run_regressions.ps1` | 是 |
@@ -89,9 +93,8 @@ python -B hil/run_memory_host.py --opt O3 --heap-configurations --lto-poll visib
 
 从工程根目录运行 Windows PowerShell。脚本当前配置为 NUCLEO-F446RE、ST-LINK SWD、
 COM3、115200 / 8N1，工具路径指向本机 STM32CubeIDE 1.13.2。
-`build_fw.ps1`、`restore_project.ps1` 从自身路径定位工程；部分辅助脚本仍含
-`E:\STM32_Project\CubeIDE\f446_rtos` 固定路径。换电脑前先检查编译器、make、
-CubeProgrammer、项目路径和串口配置，不能只修改命令中的串口参数。
+构建、恢复与场景脚本从脚本目录定位工程。换电脑前先检查编译器、make、
+CubeProgrammer 和串口配置。工程根目录可以自行选择。
 
 以下命令从工程根目录执行。
 
@@ -108,20 +111,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hil/build_fw.ps1 `
     -Variant production_stress -StressSeed 3735928559 `
     -StressSeconds 900 -StressQueueCapacity 8
 powershell -NoProfile -ExecutionPolicy Bypass -File hil/run_hil.ps1 `
-    -Elf Debug/f446_rtos.elf -Tag production_01 -Seconds 950 `
+    -Elf Debug/BitRTOS.elf -Tag production_01 -Seconds 950 `
     -Terminator 'STRESS\|DONE\|' -OutDir hil/logs/rerun_YYYYMMDD
 
 # 回归多 IPC 在 Tick 0 的超时、交付与资源清理。
 powershell -NoProfile -ExecutionPolicy Bypass -File hil/build_fw.ps1 `
     -Variant wrap_ipc_regression -Optimization O3 -CriticalMask primask -DisableAssertions
 powershell -NoProfile -ExecutionPolicy Bypass -File hil/run_hil.ps1 `
-    -Elf Debug/f446_rtos.elf -Tag wrap_ipc_01 -Seconds 20 `
+    -Elf Debug/BitRTOS.elf -Tag wrap_ipc_01 -Seconds 20 `
     -Terminator 'WRAP\|DONE\|pass=16\|fail=0' -OutDir hil/logs/rerun_YYYYMMDD
 
 # 恢复规则并重建日常固件；该命令本身不会将日常固件重新烧录。
 powershell -NoProfile -ExecutionPolicy Bypass -File hil/restore_project.ps1 -Rebuild
 powershell -NoProfile -ExecutionPolicy Bypass -File hil/run_hil.ps1 `
-    -Elf Debug/f446_rtos.elf -Tag daily_01 -Seconds 15 `
+    -Elf Debug/BitRTOS.elf -Tag daily_01 -Seconds 15 `
     -OutDir hil/logs/rerun_YYYYMMDD
 ```
 
@@ -137,7 +140,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hil/run_hil.ps1 `
 
 | 变体 | 主要覆盖 | 结束标记 |
 |---|---|---|
-| `daily` | 日常应用、故障演示和 USB | 按应用输出判读 |
+| `daily` | 日常应用和已启用的 USB 类，故障注入默认关闭 | 按应用输出判读 |
+| `review` | 生命周期、延时相位、互斥锁超时、性能观测、固定池与 USB | `REVIEW\|DONE` |
+| `features` | 配置裁剪、时基、提前唤醒、定时器、进展监测与可选 MPU 栈保护 | 普通模式 `FEATURE\|DONE`，栈保护模式等完整故障报告 |
 | `selftest` | 功能回归；真实 USART 中断需上位机回发 `X` | `ST\|SUMMARY` |
 | `boundary` | API 参数、上下文及边界契约 | `BT\|SUMMARY` |
 | `portable_fixture` | 用 F446 的审计任务运行一个共享 Cortex-M 定向夹具 | `F4HIL\|READY` 后按夹具结束标记验收 |
@@ -190,7 +195,7 @@ USB 控制请求替身、寄存器观察和生产函数调用不能证明物理 
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture `
     -FixtureSource hil/h743/h743_heap_poll_regression.c -FixtureEntry f446_heap_poll_regression_run `
     -FixturePriority 4 -Optimization O3 -LinkTimeOptimization
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_lto `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag heap_lto `
     -Probe '<ST-LINK serial>' -Terminator 'F4MP\|DONE\|pass=4\|fail=0' -Seconds 20
 ```
 
@@ -223,7 +228,7 @@ ELF、映射和串口记录。
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture -Optimization O2 `
     -FixtureSource hil/fw/Src/f446_heap_latency.c -FixtureEntry f446_heap_latency_run `
     -FixturePriority 4
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_first_fit_o2 `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag heap_first_fit_o2 `
     -Probe '<ST-LINK serial>' -Port COM3 -OutDir hil/logs/new_heap_batch -Seconds 20 `
     -Terminator '(?m)^HLAT\|DONE\|'
 ```
@@ -276,7 +281,7 @@ pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_first_f
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture -Optimization O2 `
     -FixtureSource hil/fw/Src/f446_heap_failure.c -FixtureEntry f446_heap_failure_run `
     -FixturePriority 4
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_failure `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag heap_failure `
     -Probe '<ST-LINK serial>' -Port COM3 -OutDir hil/logs/new_heap_batch -Seconds 30 `
     -Terminator '(?m)^HFL\|DONE\|'
 ```
@@ -297,7 +302,7 @@ pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_failure
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture -Optimization O2 `
     -FixtureSource hil/fw/Src/f446_heap_checkpoint_mixed.c `
     -FixtureEntry f446_heap_checkpoint_mixed_run -FixturePriority 4
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag heap_checkpoint_mixed `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag heap_checkpoint_mixed `
     -Probe '<ST-LINK serial>' -Port COM3 -OutDir hil/logs/new_heap_batch -Seconds 45 `
     -Terminator '(?m)^HCPM\|DONE\|'
 ```
@@ -480,7 +485,7 @@ pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture -Optimization O
 扩展可这样执行；采集到DONE后仍须核对上表全部字段，而非仅确认串口有输出。
 
 ```powershell
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf `
     -Tag timer_order_delete_O2 -OutDir hil/logs/new_interaction_batch -Port COM3 -Seconds 20 `
     -Terminator '(?m)^F4TI\|DONE\|'
 ```
@@ -507,10 +512,10 @@ USB会话夹具包装控制器初始化和端点读提交，在板上运行真�
 
 ```powershell
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant robustness_msp -Optimization O0 -UseVectorWrappers
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag msp_wrapped `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag msp_wrapped `
     -Terminator 'MSP\|DONE' -Seconds 15 -OutDir hil/logs/new_batch
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant robustness -Cooperative -PerfHotpath
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag targeted `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag targeted `
     -Terminator 'RB\|DONE' -Seconds 15 -OutDir hil/logs/new_batch
 python -B hil/run_memory_host.py --opt O2
 ```
@@ -530,13 +535,13 @@ python -B hil/run_memory_host.py --opt O2
 
 ```powershell
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant wake_bench -Optimization O3
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag wake_o3 `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag wake_o3 `
     -Terminator 'BM\|DONE' -Seconds 15 -OutDir hil/logs/new_batch
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant startup_clock -Optimization O2
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag startup_o2 `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag startup_o2 `
     -Terminator 'STARTUP\|DONE' -Seconds 15 -OutDir hil/logs/new_batch
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant fault_diagnostics -FaultContext fpu
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag fault_fpu `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag fault_fpu `
     -Terminator '(?m)^={54}\r?$' -Seconds 15 -OutDir hil/logs/new_batch
 python -B hil/check_fault_probe.py hil/logs/new_batch/log_fault_fpu.txt
 ```
@@ -552,16 +557,16 @@ python -B hil/check_fault_probe.py hil/logs/new_batch/log_fault_fpu.txt
 [uart_pipeline.c](fw/Src/uart_pipeline.c) 实现，PC 端使用
 [run_uart_pipeline.py](run_uart_pipeline.py)（Python 3.9+、pyserial）。
 在指定波特率下用 ST-LINK 烧录并验证 ELF，待启动完成后再开主机测试。以下示例
-使用 `Debug/f446_rtos.elf`，若实际下载了其他副本，`--elf` 应指向该副本。
+使用 `Debug/BitRTOS.elf`，若实际下载了其他副本，`--elf` 应指向该副本。
 
 ```powershell
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant uart_pipeline -UartBaud 921600
 New-Item -ItemType Directory -Path hil/logs -Force
 gcc -shared -O2 -ffp-contract=off -fno-fast-math AI/output/int8/ai_app.c `
     AI/output/int8/ai_param.c AI/output/int8/conv.c -lm -o hil/logs/uart_golden.dll
-# 用 STM32CubeProgrammer 经 SWD 下载、校验并复位 Debug/f446_rtos.elf。
+# 用 STM32CubeProgrammer 经 SWD 下载、校验并复位 Debug/BitRTOS.elf。
 python -B hil/run_uart_pipeline.py --port COM3 --baud 921600 --mode inference `
-    --model hil/logs/uart_golden.dll --elf Debug/f446_rtos.elf --windows 1,4 --requests 36 `
+    --model hil/logs/uart_golden.dll --elf Debug/BitRTOS.elf --windows 1,4 --requests 36 `
     --verify-header-recovery --output-dir hil/logs/new_batch
 ```
 
@@ -598,12 +603,12 @@ $cases = [ordered]@{ adc_capture = 'ADC'; timer_supervisor = 'SUP'; bus_recovery
 foreach ($name in $cases.Keys) {
     pwsh -NoProfile -File hil/build_fw.ps1 -Variant $name -Optimization O2
     if ($LASTEXITCODE -ne 0) { throw "Build failed: $name" }
-    pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag "${name}_O2" `
+    pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag "${name}_O2" `
         -OutDir hil/logs/project_run -Port COM3 -Seconds 10 -Terminator "$($cases[$name])\|DONE"
     if ($LASTEXITCODE -ne 0) { throw "HIL failed: $name" }
 }
 pwsh -NoProfile -File hil/restore_project.ps1 -Rebuild
-# 若要让板上也回到日常应用，通过 SWD 下载并验证重建的 Debug/f446_rtos.elf。
+# 若要让板上也回到日常应用，通过 SWD 下载并验证重建的 Debug/BitRTOS.elf。
 ```
 
 定时器夹具的链接包装只参与本变体。它在精确位置放行高优任务，实际抢占和
@@ -642,7 +647,7 @@ flowchart LR
 $batch = 'hil/logs/production_soak_01'
 pwsh -NoProfile -File hil/build_fw.ps1 -Variant production_soak -Optimization O2 `
     -StressSeed 3735928559 -StressQueueCapacity 8 -SoakSeconds 912
-pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/f446_rtos.elf -Tag full -Port COM3 `
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Tag full -Port COM3 `
     -Probe '<ST-LINK serial>' -Seconds 990 -Terminator '(?m)^STRESS\|DONE' `
     -LiveLog -OutDir $batch
 python -B hil/check_production_soak.py "$batch/log_full.txt" `
@@ -650,6 +655,202 @@ python -B hil/check_production_soak.py "$batch/log_full.txt" `
 ```
 
 独立验收同时比较板上连续 Tick 和宿主采集时长，核对每 5 秒进度、三段完整性、入选数、提交和回滚守恒、USB 回执及释放量。截断、重启、资源泄漏或业务停滞会失败。只有在短预检中使用 `-SoakSmoke` 和 `--minimum-seconds 12`。最早输出原始堆空闲及单块容量。如果只因延迟合并存在额外块头，通过申请、释放基线最大块可验证完整容量可恢复。
+
+<a id="review-features"></a>
+
+### 4.6 F446 定向回归与新功能
+
+`refactor_20261027` 的历史结构等价和固定哈希验收适用于对应版本。
+当前严格编译覆盖含看门狗的 17 个单元，旧批次的 16 单元验收口径保持不变。
+
+使用独立工程副本或独立构建目录，先保存原镜像。按实际连接替换 COM3 和探针序列号，
+在工程根目录运行。每次切换配置都应核对重编译命令、实际使用的宏与镜像。
+以下命令会先后烧录三个固件，最后一个有意触发存储器管理故障并停机。
+
+```powershell
+$batch = 'hil/logs/review_01'
+$probe = '<ST-LINK serial>'
+pwsh -NoProfile -File hil/build_fw.ps1 -Variant review -Optimization O2 -Clean
+if ($LASTEXITCODE) { throw 'review build failed' }
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Port COM3 -Probe $probe `
+    -Tag rev2 -Seconds 15 -Terminator 'REVIEW\|DONE' -OutDir $batch
+if ($LASTEXITCODE) { throw 'review capture failed' }
+
+pwsh -NoProfile -File hil/build_fw.ps1 -Variant features -Profile 0 -Optimization O2 -Clean
+if ($LASTEXITCODE) { throw 'features build failed' }
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Port COM3 -Probe $probe `
+    -Tag feat0 -Seconds 15 -Terminator 'FEATURE\|DONE' -OutDir $batch
+if ($LASTEXITCODE) { throw 'features capture failed' }
+
+pwsh -NoProfile -File hil/build_fw.ps1 -Variant features -Profile 0 -Tickless -StackGuard -Clean
+if ($LASTEXITCODE) { throw 'guard build failed' }
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Port COM3 -Probe $probe `
+    -Tag feat_mpu -Seconds 15 -Terminator '(?m)^={54}\r?$' -OutDir $batch
+if ($LASTEXITCODE) { throw 'guard capture failed' }
+python -B hil/check_review.py "$batch/log_rev2.txt" "$batch/log_feat0.txt" "$batch/log_feat_mpu.txt"
+```
+
+新采集的 MPU 故障报告必须包含 `BitRTOS.elf`。复核更名前的报告时显式指定旧名称。
+
+```powershell
+python -B hil/check_review.py --legacy-guard-elf hil/evidence/2026-12-12/raw/log_guard_final.txt
+```
+
+- `review` 使用默认配置和热点统计。验收器核对有序检查项及汇总，要求两名 CDC 读者
+  分别完成清理。独立检查 `RIPC` 中未登记任务的运行周期和 CPU 占比、18 行任务快照、
+  8 个互斥锁等待者同拍超时及 65 块内存池归还。快照和池操作各采 32 次，超时采 8 次，
+  `avg` 单位为 DWT 周期。比较时固定优化级、主频、屏蔽策略与对象数量。
+- USB 用真实阻塞任务和 CDC 收包回调，替换 OUT 端点提交。DWC2 使用 SRAM 模拟寄存器，
+  替换板级初始化与延时，依次制造复位、模式切换和 TX FIFO 超时。负对照在第 12 次
+  延时后释放模式标志，避免旧代码无限轮询。主机枚举、拔插及总线数据传输需额外验证。
+- `features` 的 `-Profile` 依次为 0 演示、1 精简、2 控制、3 CDC、4 跟踪。精简配置跳过
+  软件定时器。其余配置检查绝对首次期限、周期相位、服务屏障与队列满时的行为。
+  各配置都检查进展监测，并用 TIM5 对照 235 tick 的内核与 HAL 时钟和 24 次提前唤醒。
+  `-Tickless` 要求该窗口内 SysTick 进入 1～9 次，常规时基要求 235 次。
+- `-StackGuard` 在打印 `FEATURE|DONE` 后写入保护区。必须继续采集至故障报告末行。
+  验收器核对 Thread、PSP、任务栈范围和用量、写入目标、`CFSR=0x00000082`、
+  `DACCVIOL`、`MMARVALID`，以及 MMFAR 与任务栈底向上对齐到 32 字节的地址相同。
+  其他模式出现故障报告、断行、缺项、重复启动或额外记录均拒绝。结束后按第 5 节恢复板卡。
+
+**旧版负对照。** 在保留旧内核、板级和 CherryUSB 的隔离副本中使用相同的新夹具和构建脚本。
+`-Variant review -ReviewBaseline` 仅跳过依赖新 API 的断言，不会替换源码。
+旧固件采集时用 `-AllowFailures` 保留预期错误。仅对该份日志指定 `--baseline`，
+验收器逐项确认 29 项中预期的 13 项失败，不能将其计作修复后的通过项。
+
+```powershell
+python -B hil/check_review.py --baseline "$batch/log_old_full.txt" "$batch/log_rev2.txt"
+```
+
+验收器只读取指定的原始串口文件。保留从 `System init done` 到结束标记的完整单次启动，
+不要剪接多次运行的输出。脚本不证明镜像来源或 SWD 下载成功，应另存构建记录、ELF、
+下载校验和 `run_<标签>.json`。
+
+### 4.7 定时器服务失败与屏障
+
+用 `portable_fixture` 关闭定时器自动初始化，链接包装只让第一次创建 TIMER 任务失败。
+首次失败后对有效对象提交命令必须返回 `RTOS_ERR_SCHED`。重试成功后，回调查询之前
+已完成的屏障仍应成功，回调内新消费的屏障须等到回调结束才完成。
+
+```powershell
+pwsh -NoProfile -File hil/build_fw.ps1 -Variant portable_fixture `
+    -FixtureSource hil/fw/Src/review_fence.c -FixtureEntry review_fence `
+    -FixtureWrap rtos_task_create_static -FixtureDefines RTOS_CONFIG_USE_TIMERS=0
+if ($LASTEXITCODE) { throw 'build failed' }
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Port COM3 -Probe $probe `
+    -Tag fence_fixed -Seconds 10 -Terminator 'FENCE\|DONE' -OutDir $batch
+```
+
+同时检查 `INIT|PASS|create=-2|command=-9|retry=0`、
+`FENCE|PASS|before=0|prior=0|during=-10|after=0` 和结束行。
+
+### 4.8 F446 串口重复、截断与复位定位
+
+`run_hil.ps1` 先开串口，下载期间也轮询读字节，见到目标标记或到达期限后再收 300 ms。
+`log_<tag>.txt` 和 `uart_<tag>.bin` 均保存原始字节。`chunks_<tag>.csv` 记录主机
+单调计数、零基偏移和本次读取长度。计数频率见 `run_<tag>.json` 的 `stopwatch_hz`。
+这能定位主机读到数据的时间，不能当作示波器上的位时序。读失败、重复启动、缺少测量行、
+结果条数矛盾或尾部截断都会使当前 review 采集失败。仍需用 `check_review.py` 校验
+普通 review 的字段值和完整顺序。不要手工删掉重复段再验收。
+
+**双路核对。** 沿用 4.6 的 `$probe`、独立构建目录和备份要求。只对当前 `review` 开启
+`-ReviewWitness`，构建和采集两端同时指定。需要本机 Python 3、Arm GNU nm 及
+STM32CubeProgrammer，使用新的批次或标签，不能组合 `-NoFlash` 或 `-AllowFailures`。
+
+```powershell
+$batch = 'hil/logs/review_serial_01'
+pwsh -NoProfile -File hil/build_fw.ps1 -Variant review -Optimization O3 `
+    -CriticalMask primask -DisableAssertions -ReviewWitness -Clean
+if ($LASTEXITCODE) { throw 'review build failed' }
+pwsh -NoProfile -File hil/run_hil.ps1 -Elf Debug/BitRTOS.elf -Port COM3 -Probe $probe `
+    -Tag w3p -Seconds 8 -Terminator 'REVIEW\|DONE' -ReviewWitness -OutDir $batch
+if ($LASTEXITCODE) { throw 'preserve this run and inspect SWD before resetting' }
+```
+
+仅此固件在 `.bss` 之后预留 4192 B 非初始化 SRAM。单发送者串行记录 24 个 32 位字段和
+前 4096 字节成功发送的内容。启动读取并清除 F446 的 RCC 复位标志。掉电、下载或其他镜像
+都可能破坏保留数据，`boot_count` 不是下载批次号。禁止在此模式下比较绝对性能。
+`swd_<tag>.txt` 保存不主动停核的顺序采样，含前后两次 tick、临界区深度及故障状态。
+`witness_<tag>.bin` 由 ELF 定位。超时也尝试读取，`compare_<tag>.json` 分开列出目标端、
+串口和字节比对结果。阶段 4 在互斥超时测量前发布，阶段 9 仅表示最终打印调用已经返回。
+任一侧未通过协议校验、HAL 记账错误、缓存超限、保留记录表明上次未完成且本次有软件或
+看门狗复位标志、两路不一致，都拒绝通过。普通引脚复位和历史启动次数本身不构成失败。
+
+**负对照。** 在上述构建命令中增加下列 `-ReviewFault` 参数，每次更换采集标签。
+三项都应返回非零，须核实具体失败原因。复位测试前先跑一次正常版本，避免前一轮
+同阶段的保留记录抑制注入。`reboot_stall` 会主动停在关中断循环，完成取证后须重新烧录。
+
+| 参数 | 注入位置 | 必查证据 |
+|---|---|---|
+| `busy` | 阶段 4 的第一个发送请求返回 `HAL_BUSY` | `failures=1`，缺 `RIPC\|expiry`，即使有 DONE 也拒绝 |
+| `reboot` | 首次进入阶段 4 时软件复位 | 两段启动、上轮未完成，第二轮可完成 |
+| `reboot_stall` | 软件复位，第二轮进入阶段 4 后屏蔽中断 | 两段前缀、无 DONE，检查阶段、节拍及固件采样的 `g_review_primask` |
+
+**串口适配边界。** 用 `-Variant portable_fixture -FixtureSource hil/fw/Src/review_tx.c
+-FixtureEntry review_tx -FixtureWrap HAL_UART_Transmit -Optimization O3 -CriticalMask primask
+-DisableAssertions` 构建。普通采集以 `'TX\|DONE'` 为结束标记，检查 9 项 PASS 和
+`TX|DONE|pass=9|fail=0`。边界长度由 HAL 替身记录，未在物理线上发送 65535 字节。
+
+**离线复验。** [归档](evidence/2026-12-12/serial/)的 `.sram` 是原始二进制记录，
+`log_*.txt` 是相应串口字节。以下命令不访问开发板，最后一条可换成其他成对文件。
+
+```powershell
+pwsh -NoProfile -File hil/test_serial_capture.ps1
+python -B -m unittest hil.test_review_witness
+$e = 'hil/evidence/2026-12-12/serial'
+New-Item -ItemType Directory -Path hil/logs -Force | Out-Null
+python -B hil/check_review_witness.py --uart "$e/log_w3p.txt" `
+    --witness "$e/witness_w3p.sram" --output hil/logs/recheck_w3p.json
+```
+
+<a id="port-checks"></a>
+### 4.9 GCC Cortex-M 移植矩阵与 F446 现场验证
+
+[端口选型](../BitRTOS/Port/README.md) · [矩阵脚本](ports/check_ports.py) ·
+[板端夹具](ports/probe.c) · [记录](evidence/2026-12-12/ports/)
+
+在工程根目录运行。`$gcc` 指向 Arm GNU 工具链的 `arm-none-eabi-gcc.exe`，同目录需有
+`nm`、`objdump`、`objcopy`，工具链需提供匹配的 libgcc 和 newlib-nano。
+脚本只写入新目录，不访问探针。每份 ELF 包含全部 13 个非 USB 生产单元、
+唯一的端口和最小向量表。统一采用 F446 的示例存储布局进行最终链接，不能据此推断
+具体芯片可用的 RAM。用 `-Werror` 并检查工具诊断、向量地址和汇编指令。
+
+```powershell
+python -B hil/ports/check_ports.py --gcc $gcc --out-dir hil/logs/ports_all
+if ($LASTEXITCODE) { throw 'port matrix failed' }
+python -B hil/ports/check_ports.py --gcc $gcc --out-dir hil/logs/ports_f446 `
+    --nvic-bits 4 --only ARM_CM0 ARM_CM0PLUS ARM_CM3 ARM_CM4 ARM_CM4F
+```
+
+完整矩阵包含 10 个独立入口和原入口的 M4F、M7F 两种构建，各测 O0/O3，
+另要求 7 组不匹配配置触发指定错误。`--only` 是子集模式，跳过负例。
+`matrix.json` 的 `hardware_run=false` 只描述离线脚本。
+
+**可选 F446 实机。** 确认 NUCLEO-F446RE、复位 HSI 16 MHz、探针编号和备份。
+以下命令会替换板上程序，只使用第二条命令生成的指定目标。请勿将 M7、M23 或 M33
+镜像刷到 F446。夹具不使用串口。`$cli` 指向 STM32CubeProgrammer CLI。
+
+```powershell
+$elf = 'hil/logs/ports_f446/ARM_CM4F_O3.elf'
+& $cli -c port=SWD mode=UR sn=$probe -w $elf -v -rst
+if ($LASTEXITCODE) { throw 'download failed' }
+foreach ($sample in 1,2) {
+    Start-Sleep -Milliseconds 350
+    & $cli -c port=SWD mode=HOTPLUG sn=$probe -halt -r32 0x20000000 24 `
+        -r32 0xE000ED28 8 -run -score
+    if ($LASTEXITCODE) { throw 'SWD sampling failed' }
+}
+```
+
+每轮先故意错配 PendSV，期望 `RTOS_ERR_PARAM` 和 PRIMASK 保持为 1。
+随后改正配置，挂起 SysTick 再启动。两任务使用不同模式字，覆盖 R4–R11，
+硬件浮点版另检查 S16 和 S31。双方经延时与信号量交接，逐次检查顺序。
+两次暂停取样的前 6 字依次为 `0x504F5254`、`0x600D`、0、发送数、接收数、tick。
+接收至少 64，发送等于接收或多 1，第二次接收与 tick 都须增加，CFSR/HFSR 都须为 0。
+原始字与对应 ELF 见 [F446 采样](evidence/2026-12-12/ports/f446.csv) 和
+[构建摘要](evidence/2026-12-12/ports/probe.json)。板端验证结束后恢复原固件并完整比对。
+
+F446 运行 M0、M0+、M3 编译结果只验证兼容指令与软件分支。实际 NVIC 位宽、
+物理中断时序、可选调试单元、功耗、Armv8-M 安全配置以及其他厂商 BSP 需要在目标上复核。
 
 ## 5. 判读与恢复要求
 
