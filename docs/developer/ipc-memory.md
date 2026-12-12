@@ -306,7 +306,7 @@ rtos_bool_t board_wait_until_ready(void)
 | [`rtos_mempool_free(pool, block)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_free) | 同池、仍借出的一块完整起点才能归还。空指针返回 `RTOS_ERR_NULL`，越界、内部地址或非法状态为 `RTOS_ERR_PARAM`，空闲链或索引显示该块已经空闲时为 `RTOS_ERR_ALREADY`。成功以该块存放空闲链接，返回 `RTOS_OK` |
 | [`rtos_mempool_get_free(pool)`](../ai/contracts_ipc_memory.md#api-rtos_mempool_get_free) | 读取空闲块数，`NULL` 返回 0。查询无预留效果 |
 
-**如何选择。** 两种池初始化都要遍历全部块，分配均为 O(1)。少量块可用普通池，归还时扫描空闲链，最坏 O(块数)。需要可预测的归还时间时，选索引池。分配和归还多做一次占用位检查和更新，归还变为 O(1)。两者都需要实测目标板的中断屏蔽时间，都无法识别同址重新借出后的旧指针。
+**如何选择。** 两种池初始化都要遍历全部块，分配均为 O(1)。少量块可用普通池，归还时扫描空闲链，最坏 O(块数)。需要可预测的归还时间时，选索引池。分配和归还多做一次占用位检查和更新，归还变为 O(1)。两者都要考虑目标板的中断屏蔽时间，都无法识别同址重新借出后的旧指针。
 
 **如何准备位图。** 对 N 个块，准备长度至少为 `1U + (N - 1U) / 32U` 的静态 `uint32_t` 数组，N 必须大于零。配置 `rtos_mempool_index_t` 的 `bitmap` 指向数组，`word_count` 填数组元素个数。例如 65 块填 3，占 12 字节。配置本身可在初始化函数内声明。位图须保持可写、自然对齐，与池控制块和块存储分离，使用期间由内核独占。池控制块增加一个位图指针，切换到这一版应干净重编所有引用该类型的对象文件。
 
@@ -337,7 +337,7 @@ rtos_status_t packet_release(uint8_t *packet)
 }
 ```
 
-[完整的索引池与队列示例](../ai/examples/memory.c)使用 `ai_example_frame_prepare` 建立 8 个 128 字节块和深度为 4 的描述符队列。生产端 `ai_example_frame_publish` 可用于任务或允许调用内核的 ISR，只做无等待投递。载荷复制虽在队列临界区外，仍占 ISR 时间。池耗尽返回 `RTOS_ERR_NO_MEM`，队列已满则归还所借的块并返回 `RTOS_ERR_TIMEOUT`，归还异常优先上报。消费端 `ai_example_frame_consume` 在任务中最多等待 10 Tick，成功后计算校验和并归还。关停前排空仍在队列中的块，避免强制删除持块任务。
+[完整的索引池与队列示例](../../examples/memory.c)使用 `ai_example_frame_prepare` 建立 8 个 128 字节块和深度为 4 的描述符队列。生产端 `ai_example_frame_publish` 可用于任务或允许调用内核的 ISR，只做无等待投递。载荷复制虽在队列临界区外，仍占 ISR 时间。池耗尽返回 `RTOS_ERR_NO_MEM`，队列已满则归还所借的块并返回 `RTOS_ERR_TIMEOUT`，归还异常优先上报。消费端 `ai_example_frame_consume` 在任务中最多等待 10 Tick，成功后计算校验和并归还。关停前排空仍在队列中的块，避免强制删除持块任务。
 
 ### 跟踪所有权和容量
 
@@ -347,7 +347,7 @@ rtos_status_t packet_release(uint8_t *packet)
 
 池容量覆盖同时在途的块。例如 8 条排队块、2 个消费者每人持有一块、1 个生产者正在填充一块，合计 11 块。若还允许其他生产者持块等待发送、其他任务跨周期保留数据或关闭时保留待收集对象，需要把对应数量计入预算。请求 61 字节在 F446 上按 4 字节步长对齐，实际每块 64 字节，11 块占 704 字节，另计池控制块和队列存储。计算时按“正在填充、已交付、正在处理、空闲”划分所有权，每块只归到一个状态。
 
-测试耗尽时记录 `rtos_mempool_get_free()` 的低点，并让生产操作以 `alloc` 的真实结果判断成功。`rtos_perf_get_memory` 中的内存池字段仅汇总已登记的池，单池剩余块数更便于定位是哪条业务链未按时归还。启用统计期间，池控制块要保持可访问。
+容量规划时记录 `rtos_mempool_get_free()` 的低点，并让生产操作以 `alloc` 的真实结果判断成功。`rtos_perf_get_memory` 中的内存池字段仅汇总已登记的池，单池剩余块数更便于定位是哪条业务链未按时归还。启用统计期间，池控制块要保持可访问。
 
 ## 通用堆
 

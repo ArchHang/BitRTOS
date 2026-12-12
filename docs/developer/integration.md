@@ -11,13 +11,13 @@
 5. 完成 MCU 时钟与外设的前置初始化，调用 `rtos_init()`。按顺序构造 IPC、任务、固定池和可选设备。使能会调用 RTOS 的 IRQ 前，确认它依赖的对象已经有效。
 6. 检查每次初始化、任务创建和启动的返回值。成功进入 `rtos_start()` 后由首任务接管，返回路径按启动失败处理。
 
-路径和模块边界见 [源码导览](../../BitRTOS/README.md)、[F446 启动逻辑](../../Core/Src/main.c)、[处理器端口](../../BitRTOS/Port/README.md)。
+路径和模块边界见 [源码导览](../../BitRTOS/README.md)、[应用启动示例](../../examples/handbook.c)和[处理器端口](../../BitRTOS/Port/README.md)。
 
 ### 在新芯片上替换端口
 
 以 STM32F103 为例，统一使用 `-mcpu=cortex-m3 -mthumb -mfloat-abi=soft`，选择
 `BitRTOS/Port/GCC/ARM_CM3/port.c` 并保留同级的 `common` 文件夹。若 SDK 只收一个文件，
-在仓库根目录运行 `python -B BitRTOS/Port/export_port.py ARM_CM3 --out-dir hil/logs/export_m3`，
+在仓库根目录运行 `python -B BitRTOS/Port/export_port.py ARM_CM3 --out-dir build/arm_cm3`，
 直接使用输出的 `port.c`。更换目标后完整重编应用、内核、库与端口。
 
 - M0、M0+、M23 使用 PRIMASK，默认 2 个优先级位，启动直接切换到 PSP。
@@ -27,17 +27,20 @@
 
 ### 检查异常向量和 Tick 的所有者
 
-| 入口 | F446 工程的连接方式 | 移植时的检查 |
+| 入口 | 以 F446 为例的连接方式 | 移植时的检查 |
 |---|---|---|
 | SVC | 向量默认直连 `rtos_port_svc_handler` | 首任务启动时 SVC 须能通过 BASEPRI 屏蔽门槛。保留入口的 MSP 和异常返回信息。 |
 | PendSV | 向量默认直连 `rtos_port_pend_sv_handler` | 使用最低可配置优先级。若使用包装入口，检查最终 ELF，确认跳转前没有编译器生成的栈序言。 |
 | SysTick | 普通 C 包装函数调用 RTOS Tick，并调用一次 `HAL_IncTick()` | 明确谁配置重载、谁处理 RTOS 节拍、谁维护 HAL 毫秒时基。保持时基计算一致。 |
 
-HIL 变体以汇编符号 `RTOS_HIL_VECTOR_WRAPPERS` 选择另一条路径，向量经 `SVC_Handler` 和 `PendSV_Handler` 两个裸函数尾跳到端口。移植到新板时按最终 ELF 核对所选路径。
+如果 SDK 要求保留 `SVC_Handler` 和 `PendSV_Handler`，可用汇编尾跳转进入端口。
+在生成的 ELF 中确认没有额外的压栈或返回序列。基线核的首任务启动方式见 [移植说明](../../BitRTOS/Port/README.md)。
 
-在当前 F446 工程，`HAL_MspInit()` 把 PendSV 设为 15，HAL 配置头将 SysTick 优先级设为 15。RTOS 端口准备调度器时基于 `SystemCoreClock / RTOS_CONFIG_TICK_RATE_HZ` 更新 SysTick 重载，计数值须介于 2 和 `0x01000000` 之间。当前桥接每次异常调用一次 HAL 自增。如果把 RTOS Tick 从 1000 Hz 改为其他值，保持这段桥接会改变默认 HAL 时基的速度。此类项目应让 HAL 使用独立时基，或为其实现匹配真实时间的桥接。
-
-[启动向量](../../Core/Startup/startup_stm32f446retx.s) · [异常处理函数](../../Core/Src/stm32f4xx_it.c) · [PendSV 优先级配置](../../Core/Src/stm32f4xx_hal_msp.c) · [HAL 配置](../../Core/Inc/stm32f4xx_hal_conf.h)
+以四位抢占优先级的 F446 为例，将 PendSV 和 SysTick 设为逻辑优先级 15，并保证主线核
+的 SVC 优先级高于内核屏蔽门槛。端口按 `SystemCoreClock / RTOS_CONFIG_TICK_RATE_HZ`
+设置 SysTick，每拍计数须在 2 到 `0x01000000` 之间。若 HAL 和内核共用 1 kHz 时基，
+可在唯一的 SysTick 入口中先调用 `rtos_port_sys_tick_handler()`，再调用一次
+`HAL_IncTick()`。改变频率时需重新换算 HAL 毫秒时基，或给 HAL 使用独立的硬件时钟。
 
 ## 最小静态任务
 
@@ -115,7 +118,7 @@ rtos_status_t app_start(void (*toggle)(void))
 | 计数器 | 核对目标 DWT 或 tick 回退。运行中缩放系统时钟会改变时间换算前提，观测窗口从明确时点重新建立。 |
 | USB | 从目标参考手册核对控制器、时钟、引脚、IRQ、FIFO 深度和端点能力。F446 的 FIFO 布局仅用于其当前板级集成。 |
 
-当前 F446 工程的 USB 数据链路使用目标侧 USB 引脚。ST-LINK 的 USART2 虚拟串口是独立链路。更换芯片或调整外设后应根据相应目标的映射维护两条链路。
+接入 USB 时使用目标 MCU 的 USB 数据引脚。ST-LINK 虚拟串口是独立链路，无法代替目标控制器与主机的连接。
 
 ## 功能规模与裁剪
 
@@ -125,18 +128,18 @@ rtos_status_t app_start(void (*toggle)(void))
 | 值 | 预设 | 主要取舍 |
 |---|---|---|
 | 0 | `RTOS_PROFILE_DEMO` | 默认演示，32 KiB 通用堆，CDC、MSC 和 HID，性能监视开启，热路径统计关闭 |
-| 1 | `RTOS_PROFILE_SMALL` | 2 KiB 通用堆，关闭 USB、性能监视及软件定时器自动初始化。F446 日常示例仅启动一个心跳任务 |
+| 1 | `RTOS_PROFILE_SMALL` | 2 KiB 通用堆，关闭 USB、性能监视及软件定时器自动初始化 |
 | 2 | `RTOS_PROFILE_CONTROL` | 关闭 USB，保留定时器与性能监视 |
 | 3 | `RTOS_PROFILE_CDC` | 仅启用 CDC，省去 MSC RAM 盘和 HID 类 |
 | 4 | `RTOS_PROFILE_TRACE` | 打开热路径计数，需承担调度和切换采样开销 |
 
 `RTOS_CONFIG_TICKLESS_IDLE` 和 `RTOS_CONFIG_MPU_STACK_GUARD` 各自默认关闭。
-使用 F446 HIL 可以传入 `-Profile 2 -Tickless -StackGuard`。在其他 BSP 上启用前逐项确认以下条件。
+启用其中任一选项前，先检查目标 BSP 和端口是否满足对应条件。
 
 - 空闲合并只用于 SysTick 在浅睡眠中继续计数的内核时钟。保留默认 Idle 钩子，提供
   `void rtos_port_compensate_ticks(uint32_t skipped)` 在 PRIMASK 下同步其他共用时基，
-  不允许阻塞或调用调度。在使用独立时基时该函数应为空。F446 参考 BSP 使用 1 kHz。
-  长时间精度、唤醒后高优先级 IRQ 响应和实际功耗应分别测试。不要用于 STOP 或睡眠中变频。
+  不允许阻塞或调用调度。在使用独立时基时该函数应为空。共享 1 kHz 时基时，每个跳过的 Tick 对应 1 ms。
+  需分别考虑长期计时精度、唤醒后高优先级 IRQ 响应和实际功耗。不要用于 STOP 或睡眠中变频。
 - MPU 写保护只适用于无其他 MPU 使用者、任务栈位于普通片内 SRAM 的工程。启动返回
   `RTOS_ERR_BUSY` 时核对板级 MPU 配置，不要清除已有区域来强行启动。每个任务的栈字数
   至少 112，另按调用链和 FPU 预留空间。仅当前任务栈底 32 字节对齐区域受保护。

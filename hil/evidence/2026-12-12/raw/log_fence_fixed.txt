@@ -1,5 +1,0 @@
-System init done
-F4HIL|READY|entry=review_fence|priority=9
-INIT|PASS|create=-2|command=-9|retry=0
-FENCE|PASS|before=0|prior=0|during=-10|after=0
-FENCE|DONE

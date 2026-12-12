@@ -152,8 +152,7 @@ void rtos_sched_tick(void);
  *
  * @warning **挂起期间禁止任何会阻塞的 API。** 挂起后 `rtos_sched_tick()` 直接返回,
  *          `tick_count` 不再推进、到期处理不再运行, 因此挂起期间被阻塞的任务
- *          **既不会被唤醒也没有超时**, 会永久挂死(真机实测: 挂起后调用
- *          `rtos_task_delay(60)` 永不返回)。
+ *          无法靠超时恢复。
  *          为此内核加了一道守卫(`rtos_internal_block_permitted`), 挂起期间:
  *          - `rtos_task_delay` / `rtos_task_delay_until` —— 不阻塞, 立即返回(void 无法报错);
  *          - `rtos_task_notify_wait` / `rtos_sem_take` / `rtos_mutex_take` /

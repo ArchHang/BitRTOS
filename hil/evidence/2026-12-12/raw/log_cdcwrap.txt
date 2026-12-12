@@ -1,9 +1,0 @@
-System init done
-CDCWR|BEGIN|capacity=768
-CDCWR|uint32_wrap|PASS
-CDCWR|BYTES|uint32_wrap|second=8596A7B8
-CDCWR|array_wrap|PASS
-CDCWR|BYTES|array_wrap|second=8596A7B8
-CDCWR|full_and_ordered|PASS
-CDCWR|flush_after_wrap|PASS
-CDCWR|DONE|pass=4|fail=0

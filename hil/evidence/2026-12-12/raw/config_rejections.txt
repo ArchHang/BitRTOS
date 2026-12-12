@@ -1,6 +1,0 @@
-RTOS_CONFIG_MAX_PRIORITIES=33 RTOS/Core/Inc/rtos_config.h:65:2: error: #error "Ready bitmap supports 1..32 priorities"
-RTOS_CONFIG_MAX_PRIORITIES=1 RTOS/Core/Inc/rtos_config.h:129:2: error: #error "Timer and idle priorities require at least two levels"
-RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY=0 RTOS/Core/Inc/rtos_config.h:307:2: error: #error "BASEPRI must be an encoded nonzero interrupt priority"
-RTOS_CONFIG_PROFILE=5 RTOS/Core/Inc/rtos_config.h:37:2: error: #error "Invalid RTOS_CONFIG_PROFILE"
-RTOS_CONFIG_USB_THREAD_STACK_SIZE=127 RTOS/Core/Inc/rtos_config.h:313:2: error: #error "USB thread stack too small"
-RTOS_CONFIG_PERF_HOTPATH_STATS=1 -DRTOS_CONFIG_USE_PERF_MONITOR=0 RTOS/Core/Inc/rtos_config.h:310:2: error: #error "Hot-path statistics require the performance monitor"

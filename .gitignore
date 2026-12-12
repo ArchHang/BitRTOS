@@ -1,6 +1,30 @@
-# 构建产物
-Debug/
-Release/
+# Keep the repository focused on the portable kernel and its public guides.
+/*
+!/.gitattributes
+!/.gitignore
+!/README.md
+!/AGENTS.md
+!/BitRTOS/
+!/examples/
+!/docs/
+
+/docs/*
+!/docs/README.md
+!/docs/rtos_design.md
+!/docs/BitRTOS-developer-handbook.html
+!/docs/developer/
+!/docs/ai/
+!/docs/images/
+/docs/ai/*
+!/docs/ai/README.md
+!/docs/ai/api_index.json
+!/docs/ai/contracts_*.md
+!/docs/ai/debugging.md
+/docs/images/*
+!/docs/images/*.png
+
+**/__pycache__/
+*.pyc
 *.elf
 *.bin
 *.hex
@@ -10,31 +34,10 @@ Release/
 *.d
 *.a
 *.su
-
-# 编辑器/工具本地配置
-.vscode/
-.trae/
-.settings/
-
-# CubeIDE 元数据(工程文件 .project/.cproject 保留)
-.mxproject
+*.zip
+*.log
+*.sram
+*.bak
 *.launch
-
-# Windows
+.DS_Store
 Thumbs.db
-desktop.ini
-
-# 可再生测试输出；权威夹具 hil/fw/ 与模板 hil/templates/ 保留入库。
-hil/fwsrc/
-hil/templates/subdir.mk.last_variant
-hil/logs/
-hil/ai_docs/evidence/
-hil/**/rerun/
-hil/**/.objects/
-hil/refactor_20261027/evidence/
-**/__pycache__/
-*.pyc
-
-# 旧文档分发副本不作为权威资料。
-docs/*.embed.md
-docs/*.extracted.md

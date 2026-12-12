@@ -30,7 +30,7 @@
 | 本手册 | 解释职责、共享状态、不变式、调用分支及设计取舍 |
 | [开发手册](developer/README.md) | 按任务说明集成、选型、故障定位及可观察的行为 |
 | [完整API契约](ai/README.md)及[机器索引](ai/api_index.json) | 17 个公共头的逐符号签名、单位、上下文、返回与寿命，内部入口单列 |
-| [独立C示例](ai/examples/README.md) | API 组合的完整源文件及其声明、对象和参数 |
+| [独立C示例](../examples/README.md) | API 组合的完整源文件及其声明、对象和参数 |
 | [源码导览](../BitRTOS/README.md) | 当前 17 个自研 C 单元的职责与构建清单 |
 
 带example标记的C块与实际示例源逐字核对；摘录仍依赖完整文件中的对象/类型/宏，不能把单个函数
@@ -687,7 +687,7 @@ sequenceDiagram
 ## 3.6 一个 tick 的完整旅程
 
 1. SysTick硬件到期，依据异常优先级及mask决定何时激活。
-2. BSP[SysTick_Handler](../Core/Src/stm32f4xx_it.c)先调用RTOS端口，随后HAL_IncTick；HAL和RTOS是两份时间计数。本工程共用硬件节拍，改RTOS频率时须重新核对HAL毫秒时基。
+2. 向量直连端口或由 BSP 的 `SysTick_Handler` 调用端口。若与 HAL 共用硬件节拍，需按实际频率维护 HAL 毫秒时基。
 3. 端口检查RUNNING，进入内核临界区，再调用sched_tick；非RUNNING不处理RTOS tick。
 4. 递增 tick_count，以此次 tick 检查延时链首。为空或尚未到期时跳过独立到期处理；
    有到期节点时，逐个摘除并重新读取真实链首，包括对象解绑及继承撤销。
@@ -928,7 +928,7 @@ PendSV/SysTick，以及正确的向量表与 FPU ABI。F446 最低优先级是�
 `rtos_internal_port_prepare_scheduler()`，并保持失败前无硬件副作用。
 [ST PM0214 §4.5.2](https://www.st.com/resource/en/programming_manual/pm0214-stm32-cortexm4-mcus-and-mpus-programming-manual-stmicroelectronics.pdf)。
 
-F446 默认启动向量直接指向移植层的 SVC/PendSV 入口。若 BSP 需要使用 C 命名的
+主线核的启动向量可直接指向移植层的 SVC/PendSV 入口。若 BSP 需要使用 C 命名的
 `SVC_Handler`、`PendSV_Handler`，包装须为 naked，仅用 `b` 尾跳，保留 LR 中的
 EXC_RETURN 和任务的 R4–R11。普通 C 包装在 GCC `-O0` 下会压入 R7，并把 MSP
 写入 R7；尾跳后不会执行其尾声，PendSV 还会把改写后的 R7 保存到任务栈。
@@ -1086,11 +1086,10 @@ RTOS 的同步原语负责等待与交付资格，驱动负责 DMA 可达性、�
 4. 到达整段末尾时只补 N−1 拍，保留待决的真实 SysTick 处理最后一拍的等待、超时与调度。
    外设提前唤醒时按已消耗的完整拍数补时，下一拍只走剩余部分，随后恢复 P。
    因为没有越过第一个到期节点，这段补时不需要逐一执行调度器 Tick。
-5. 恢复中断前调用板级 `rtos_port_compensate_ticks`。F446 参考实现要求内核与共享 HAL
-   时基均为 1 kHz。使用独立 HAL 时间源的移植须提供空实现，避免重复补时。
+5. 恢复中断前调用板级 `rtos_port_compensate_ticks`。共享 1 kHz 时基时同步补偿 HAL 时间。若 HAL 有独立时间源，提供空实现以免重复补时。
 
 PRIMASK 会使所有可屏蔽 IRQ 在唤醒后等待恢复流程。重编程时停表和首段最小 128 个
-周期会引入累计误差，外设频繁唤醒时尤其需要实测。该模式假设时钟持续运行、无长时 NMI
+周期会引入累计误差，外设频繁唤醒时需特别留意长期时钟漂移。该模式假设时钟持续运行、无长时 NMI
 或调试停机，不能跨 STOP、动态变频或多个未处理的 SysTick 周期。精确墙钟应另用独立时基。
 
 ## 4.9 栈底 MPU 写保护
@@ -1428,7 +1427,7 @@ wait仅Thread，读取当前任务。已有PENDING时立刻返回值并把值清
 
 成功恢复后，wait在保护下读取结果和值并消费pending；输出可NULL，表示只同步不取值。所有示例都只在OK时消费输出。超时/中止后的输出可能具有旁边到达的新值，不能因数值看起来合理就将错误状态改成成功。
 
-下面给出实际worker等待循环，与[完整task_notify.c](ai/examples/task_notify.c)中的静态worker、对齐栈和私有latest_value共同使用；函数体不是独立完整程序。它只在OK时消费通知值，错误时不将可能改变的输出当成新工作，避免超时邻近到达的通知被重复处理。
+下面给出实际worker等待循环，与[完整task_notify.c](../examples/task_notify.c)中的静态worker、对齐栈和私有latest_value共同使用；函数体不是独立完整程序。它只在OK时消费通知值，错误时不将可能改变的输出当成新工作，避免超时邻近到达的通知被重复处理。
 
 <!-- example-function: worker_entry -->
 
@@ -1487,12 +1486,8 @@ set_priority的输入是用户基础优先级，不直接覆盖继承后的最�
 | rtos_assert_fail | 断言点原上下文，默认死循环 | 可能发生在ISR/临界区；不能依赖同一被屏蔽IRQ完成printf |
 | rtos_idle_task | 内部长期任务主体 | 应用不直接当普通函数调用或重新创建替换 |
 
-F446 日常构建保留内核的弱断言与栈溢出处理。只有 `FIRMWARE_SELFTEST` 或
-`FIRMWARE_ROBUSTNESS` 变体才链接用于记录并返回的溢出钩子。基准固件通过
-`FIRMWARE_BENCH` 独占 TIM6 中断，手动故障注入需显式启用 `FIRMWARE_FAULT_TASKS`。
-故障捕获与故障注入独立。捕获端从 CMSIS 掩码解码 CFSR，硬件压栈出错
-（MSTKERR 或 STKERR）时，即使 SP 在 SRAM 内，也跳过异常帧解引用，
-保留栈指针、异常返回值和故障寄存器供定位。
+板级代码可以覆盖弱断言和栈溢出钩子。发生异常时先保留栈指针、异常返回值与故障寄存器。
+若硬件压栈出错，即使 SP 位于 SRAM 也要避免依赖不完整的异常帧。
 
 Idle 每 256 次自身循环安排栈巡检，间隔取决于 Idle 运行机会。巡检按桶遍历活任务登记表，
 包含永久阻塞及挂起任务，也覆盖没有获得性能登记槽的任务。`CHECK_FOR_STACK_OVERFLOW=1`
@@ -1644,7 +1639,7 @@ deinit 可以使仍在等待链中的调用返回 `RTOS_ERR_DELETED`；任务挂
 
 ### 正确使用步骤与实际例子
 
-以下是 [ipc.c](ai/examples/ipc.c) 的独立示例函数，`signal` 是该文件的静态对象，不是临时栈对象；这些 `ai_example_*` 函数是应用示例，不是新增 RTOS API。
+以下是 [ipc.c](../examples/ipc.c) 的独立示例函数，`signal` 是该文件的静态对象，不是临时栈对象；这些 `ai_example_*` 函数是应用示例，不是新增 RTOS API。
 
 1. 在启用产生通知的 IRQ 前调用初始化封装并检查返回状态。
 2. ISR 只给信号，检查是否饱和；该 IRQ 必须处于系统调用级。
@@ -1833,7 +1828,7 @@ V 是图中的不同拥有者数，不是系统全部任务数。计算时不能
 
 ### 正确使用步骤与实际例子
 
-下例 [ipc.c](ai/examples/ipc.c) 使用静态 mutex 和受保护的单个值。初始化成功后，任务尝试在 10 tick 内取锁；失败直接返回；成功才写值，并返回 give 的结果。所有读取该共享值的其他路径也必须遵守同一把锁，不能只有写入者加锁。
+下例 [ipc.c](../examples/ipc.c) 使用静态 mutex 和受保护的单个值。初始化成功后，任务尝试在 10 tick 内取锁；失败直接返回；成功才写值，并返回 give 的结果。所有读取该共享值的其他路径也必须遵守同一把锁，不能只有写入者加锁。
 
 <!-- example-function: ai_example_prepare_mutex -->
 
@@ -2027,7 +2022,7 @@ sequenceDiagram
 
 ### 基础用例：按值传递与合法 ISR 发送
 
-下例 [ipc.c](ai/examples/ipc.c) 使用静态 4 元素 storage 和 uint32_t 元素，发送局部 sample 时 NO_WAIT，复制在函数返回前完成。初始化封装必须先成功；所有示例函数名均为应用示例接口。
+下例 [ipc.c](../examples/ipc.c) 使用静态 4 元素 storage 和 uint32_t 元素，发送局部 sample 时 NO_WAIT，复制在函数返回前完成。初始化封装必须先成功；所有示例函数名均为应用示例接口。
 
 <!-- example-function: ai_example_prepare_queue -->
 
@@ -2076,7 +2071,7 @@ IRQ 封装只传播非阻塞发送状态。调用方须记录满队拒收或通�
 
 ### 业务用例：输入、有限等待背压与结果读取
 
-下面的 [handbook.c](ai/examples/handbook.c) 将长期静态队列、共享结果及同步对象组合成一个应用层数据流程。它只允许启动前独占初始化一次，不支持运行中销毁或重新配置。任一步初始化失败即停止启动：调用者不得启用输入 IRQ、调用 rtos_start 或重试本例初始化；它没有回滚已建对象/任务的动态恢复协议。ready 标志只在启动前发布，此后不再修改，因此不用于演示运行中的无锁状态切换。
+下面的 [handbook.c](../examples/handbook.c) 将长期静态队列、共享结果及同步对象组合成一个应用层数据流程。它只允许启动前独占初始化一次，不支持运行中销毁或重新配置。任一步初始化失败即停止启动：调用者不得启用输入 IRQ、调用 rtos_start 或重试本例初始化；它没有回滚已建对象/任务的动态恢复协议。ready 标志只在启动前发布，此后不再修改，因此不用于演示运行中的无锁状态切换。
 
 初始化成功后，任务生产者有限等待并处理失败；ISR 入口只做非阻塞投递；消费者收到消息后在 mutex 内写入一致结果；读取方依据返回值取得快照。这些函数不是内核新增功能，也不是把默认 main 改成了该业务。
 
@@ -2300,7 +2295,7 @@ init 首次可用未清零存储，有登记等待者时拒绝重建；无等待
 
 ### 正确使用步骤与实际例子
 
-[ipc.c](ai/examples/ipc.c) 的下面三个封装使用静态事件对象，掩码为0x3，等待模式为ALL+CLEAR，预算为10tick。初始化应在启用IRQ前成功完成；合法ISR置位；任务必须以返回值与0x3的交集是否完整来判定两个条件都成立。
+[ipc.c](../examples/ipc.c) 的下面三个封装使用静态事件对象，掩码为0x3，等待模式为ALL+CLEAR，预算为10tick。初始化应在启用IRQ前成功完成；合法ISR置位；任务必须以返回值与0x3的交集是否完整来判定两个条件都成立。
 
 <!-- example-function: ai_example_prepare_event -->
 
@@ -2548,7 +2543,7 @@ sequenceDiagram
 
 ### 10.4.3 API样例：短回调与静态周期对象
 
-[完整翻译单元](ai/examples/timer.c)的`sample_timer`和`callback_count`为文件static，
+[完整翻译单元](../examples/timer.c)的`sample_timer`和`callback_count`为文件static，
 以下片段须连同文件级声明及`ai_examples.h`使用。回调只有TIMER一个写者；volatile不是
 多写者同步。初始化顺序为timer子系统成功→prepare一次→检查结果→按需start，100为tick。
 
@@ -2751,7 +2746,7 @@ TCB与栈是两个独立请求，要同时预算块头、对齐和连续块约�
 临界区内搜索，时延敏感的调用应按实际堆布局预算搜索和屏蔽时间。初始化在独占启动阶段
 完成。多次统计读取各自采样。
 
-[完整示例](ai/examples/memory.c)将分配、使用和释放放在同一调用中，只成功时写输出。
+[完整示例](../examples/memory.c)将分配、使用和释放放在同一调用中，只成功时写输出。
 跨函数或跨任务转移时须先明确最终free者，不能入队指针后立即free。
 
 <!-- example-function: ai_example_heap_use -->
@@ -2829,7 +2824,7 @@ alloc；资源能用和统计可见是两件事。
 
 ### 11.2.4 API样例：固定尺寸工作区
 
-[完整文件](ai/examples/memory.c)使用static pool和8字节对齐的4×64字节storage。
+[完整文件](../examples/memory.c)使用static pool和8字节对齐的4×64字节storage。
 prepare只初始化一次，use借一块、写入、归还并返回状态，不演示转交、引用计数或异步free。
 
 <!-- example-function: ai_example_prepare_pool -->
@@ -2858,7 +2853,7 @@ rtos_status_t ai_example_pool_use(void)
 
 ### 11.2.5 用小描述符交接大块数据
 
-[生产与消费示例](ai/examples/memory.c)中，`ai_example_frame_prepare` 建立 8 个 128 字节块、一个占用字和深度为 4 的队列。每条描述符只含指针和有效字节数，在 F446 上为 8 字节。有效载荷复制在队列临界区外完成，队列临界区内只复制描述符。
+[生产与消费示例](../examples/memory.c)中，`ai_example_frame_prepare` 建立 8 个 128 字节块、一个占用字和深度为 4 的队列。每条描述符只含指针和有效字节数，在 F446 上为 8 字节。有效载荷复制在队列临界区外完成，队列临界区内只复制描述符。
 
 1. 生产者借块并写入数据。无空闲块时立即返回 `RTOS_ERR_NO_MEM`。
 2. `ai_example_frame_publish` 以 NO_WAIT 发送。失败时生产者仍持有块，先归还再返回错误。成功后停止访问，接收任务可能在发送者返回前就已处理完并归还。
@@ -2982,7 +2977,7 @@ perf_window_run_base。两个无协调观察者调用它会互相缩短区间。
 这些调用仍非同一瞬间原子快照，不保证任务比例和精确等于系统CPU。先get_system再立即
 读任务，任务查询看到的是重置后极短窗口，不是刚结束的旧窗口。
 
-[下面例程](ai/examples/observation.c)先查system再查memory，只演示逐次错误检查，
+[下面例程](../examples/observation.c)先查system再查memory，只演示逐次错误检查，
 明确不是每任务CPU同窗采样或全系统事务。
 
 <!-- example-function: ai_example_observe -->
@@ -3190,9 +3185,7 @@ CDC/HID用户任务与MSC工作任务同由内核调度，各写锁仅保护自�
 完整栈，即使未使用。旧句柄仍是地址，没有通用代次验证，delete/复用前先停止旧使用者。
 
 启用 USB 时，配置头在编译期拒绝小于内核最小任务栈的 USB 栈槽，防止运行时将
-请求字数抬至最小值后越过内嵌数组。关闭 USB 时，适配层、内置 CherryUSB 设备代码
-以及 F446 示例中的 USB 任务一并裁剪。仅保留 CDC 时，HID 和 MSC 类实现与各自的
-应用任务均不参与运行，USB OSAL 的通用对象池仍按配置预留。
+请求字数抬至最小值后越过内嵌数组。关闭 USB 时，应用也需停用相应的任务与外设入口。仅保留 CDC 时可裁剪 HID 和 MSC，USB OSAL 的通用对象池仍按配置预留。
 
 USB专用8KiB“堆”对半分64字节小块和512字节大块，默认64小块/8大块。请求0或>512
 失败，小块耗尽不借大块。取头O(1)，free检查重复归还最坏O(块数)，不是标准malloc。
@@ -3226,7 +3219,7 @@ OSAL失败日志不保证通用ISR安全，不能把底层非阻塞自动提升�
 
 ### 13.3.3 API样例：处理实际发送字节
 
-先由目标工程完成时钟、GPIO、IRQ及初始化；[此示例](ai/examples/usb.c)只做一次CDC写，
+先由目标工程完成时钟、GPIO、IRQ及初始化；[此示例](../examples/usb.c)只做一次CDC写，
 不会替主机打开端口或完成协议。它限定长度到INT32_MAX，功能关闭时也明确返回0。
 
 <!-- example-function: ai_example_cdc_write -->
@@ -3561,7 +3554,7 @@ M 为注册互斥锁数，T 为活跃定时器数，B 为消息字节数，K 为
 | 栈异常回调 | 逐项复核后暂停调度，临界区外调用且 IRQ 开放 | RTOS tick 暂停；禁止阻塞、控制调度和销毁借用任务存储；不提供任意坏地址隔离 |
 | ISR违约 | 高优先级IRQ禁止操作内核，部分守卫只有断言 | 关断言不保证安全报错；NMI/HardFault不重入普通内核 |
 | USB/移植 | 当前设备层通过 DWC2 胶水连接目标控制器，缓存属性和 DMA 可达性由 BSP 配置 | 配置目标的时钟、端点、描述符、缓存维护和缓冲区寿命 |
-| 异常显示 | F446 只在可读取的 Thread/PSP 帧及有效任务栈范围内报告任务栈用量 | 栈顶减帧 SP 为故障当时占用，帧 SP 减栈底为余量。排查时结合异常上下文及同一 ELF |
+| 异常现场 | 只有可信的 Thread/PSP 帧位于当前任务栈内时，才可用异常 SP 与栈边界估算任务栈占用。中断栈需单独分析 |
 
 临界区深度只维护于 `rtos_port_crit_nest`，最外层入口保存原屏蔽值。
 对象的有效地址、初始化状态和存储寿命分别由地址约束、状态协议和应用所有权保证。
@@ -3827,15 +3820,9 @@ wait_hint返回完整事件快照，必须判断RESULT_READY位；仅OPERATION_F
 发送任务串行处理输出，并根据 API 实际返回的字节数及会话状态推进业务。关停时先停止
 外设输入，处理在途请求，归还所有槽，再结束依赖这些存储的任务。
 
-F446 示例的 [newlib 输出适配](../Core/Src/main.c) 由 `_write` 调用阻塞式 USART2 HAL。
-空写返回 0。非空写要求缓冲有效，单次长度为 1 到 65535 字节。只有 `HAL_OK` 才返回
-请求长度。参数非法、外设忙、超时及其他发送错误分别设置 `EINVAL`、`EBUSY`、
-`ETIMEDOUT`、`EIO` 并返回 −1。超时前可能已经发出部分字节，适配层不重放整段数据。
-HAL 成功仅表示本地发送完成，端到端交付仍需上层协议确认。
-
-该路径没有提供任务间串行化，也没有为每个任务隔离 `errno`。多生产者应把日志投递给
-单一发送任务。HAL 的超时依赖时基推进，避免在 ISR、禁止节拍的临界区或故障处理器中
-依赖这条阻塞路径。
+串口输出由板级代码提供。多个任务共享一个阻塞式串口时，可将日志交给专用任务发送。
+检查底层发送长度、返回状态和超时条件。超时前可能已有部分字节发出，整段重发需由协议保证幂等。
+当外设超时依赖节拍推进时，避免在 ISR、屏蔽节拍的临界区或故障处理器中使用这条输出路径。
 
 ## 16.6 运行状态与错误处理
 
@@ -3855,10 +3842,7 @@ HAL 成功仅表示本地发送完成，端到端交付仍需上层协议确认�
 任务、IPC 和 USB 的返回值按各接口契约处理。观察计数只反映读取瞬间，应用不能据此
 预先取得队列空位、信号量令牌或缓冲所有权。
 
-F446 板级故障输出提供 `FAULT|MASK` 和 `g_fault` 快照。对可读取的 Thread/PSP
-异常帧，任务栈占用由栈顶减去硬件压帧后的 SP 得到，余量由该 SP 减去栈底得到。
-MSP 中断帧按异常栈解释。默认输出使用有界 USART2 轮询，故障处理路径减少对
-HAL 时基及 stdio 的依赖。
+板级异常处理应优先记录中断屏蔽状态和异常返回值，分别解释 Thread/PSP 与 Handler/MSP 现场。
 
 ## 16.7 源码集成与构建配置
 
@@ -3875,13 +3859,13 @@ BSP 负责时钟、NVIC 分组和优先级、FPU、MSP、异常向量和目标�
 ## 16.8 API 检索与示例使用
 
 查看应用接口与调用契约时，从 [API 参考](developer/api-reference.md)定位符号。
-正文的函数摘录与 [独立示例](ai/examples/README.md)共用源文件，用于核对接口调用时状态的变化。
+正文的函数摘录与 [独立示例](../examples/README.md)共用源文件，用于核对接口调用时状态的变化。
 需要完整的对象声明、配置、类型和启动步骤时，使用相应示例源文件。
 
 ## 16.9 从启动到结果的完整使用样例
 
-完整源[handbook.c](ai/examples/handbook.c)依赖[ai_examples.h](ai/examples/ai_examples.h)的声明/类型。
-它是替代应用入口，不与日常main同时启动。调用前准备SDK时钟、异常路由和板级状态，成功不返回；
+完整源[handbook.c](../examples/handbook.c)依赖[ai_examples.h](../examples/ai_examples.h)的声明/类型。
+由板级 main 调用这个启动入口，仅初始化一次。调用前准备SDK时钟、异常路由和板级状态，成功不返回；
 返回错误时进入应用启动失败处理，不再次rtos_init。本例不初始化USB或设置任何硬件IRQ。
 
 两个应用任务的优先级为10/12，各有256字、8字节对齐静态栈，默认timer/idle另计。

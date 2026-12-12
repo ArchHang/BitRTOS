@@ -61,10 +61,6 @@ typedef struct task_create_config {
     rtos_bool_t is_static;
 } task_create_config_t;
 
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-void audit_task_constructing_hook(rtos_tcb_t *tcb);
-#endif
-
 static rtos_tcb_t *s_task_registry[TASK_REGISTRY_BUCKET_COUNT];
 
 static inline uint32_t task_registry_bucket(const rtos_tcb_t *tcb)
@@ -285,9 +281,6 @@ static rtos_status_t construct_task(const task_create_config_t *config, rtos_tcb
     }
 
     rtos_tcb_t *const tcb = config->tcb;
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-    audit_task_constructing_hook(tcb);
-#endif
 
     if (config->name != NULL) {
         /* 截断时补终止符。strncpy 的返回值始终是目标地址。 */
@@ -390,12 +383,8 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, 
     if (priority >= RTOS_CONFIG_MAX_PRIORITIES) {
         return RTOS_ERR_PARAM;
     }
-    /* [bug fix BUG-4] 最小栈 = init 伪帧 18 字 + FPU 任务阻塞时 PendSV 压栈
-     * (硬件扩展帧 26 + S16-S31 16 + R4-R11 8 + R3/LR 2 = 52 字) + 基本
-     * 调用链与局部变量裕量 ≈ 85 字 → 取 96 字。
-     * 原校验 20 字漏算 FPU 与调用链(实测: 20 字 FPU 任务首次切换即越界写穿
-     * heap header, 全系统任务创建静默失败); 40 字在 FPU+深调用链下仍会下溢
-     * (实测确认, 溢出钩子触发)。 */
+    /* 栈容量以字计，需为初始帧、异常现场、调用链和可选的 MPU 保护区留足空间。
+     * 创建下限不能替代应用对最深调用链及浮点上下文的预算。 */
     if ((stack_size < TASK_MIN_STACK_WORDS)
         || (stack_size > ((uint32_t)INT32_MAX / (uint32_t)sizeof(rtos_stack_t)))) {
         return RTOS_ERR_PARAM;

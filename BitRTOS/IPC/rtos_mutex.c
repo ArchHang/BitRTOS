@@ -236,7 +236,6 @@ rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout)
         return RTOS_ERR_ISR; /* 互斥锁不可在中断中使用 */
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(mutex, 8U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -318,7 +317,6 @@ rtos_status_t rtos_mutex_give(rtos_mutex_t *mutex)
         return RTOS_ERR_ISR;
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(mutex, 9U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -527,11 +525,8 @@ void rtos_internal_mutex_waiter_requeued(rtos_tcb_t *waiter)
  * @brief 当前已注册的互斥锁数量。
  * @return 注册表条目数(0 .. RTOS_CONFIG_MAX_MUTEXES)。
  *
- * @details 供回归用例做"注册表槽位无泄漏"守卫: 注册表容量有限, 若创建方忘记
- *          deinit, 槽位会被长期占用, 后续 mutex_init 返回 ERR_NO_MEM ——
- *          该锁随即失去优先级继承(释放路径 compute_effective_priority 需要
- *          通过注册表枚举持有者的锁), 表现为静默的优先级反转。
- *          实测过该级联故障, 故把占用数暴露为可观测的内部接口。
+ * @details 注册表用来枚举任务持有的锁。对象不再使用时应完成反初始化，
+ *          否则仍占用槽位，注册表满后不能初始化新的互斥锁。
  */
 uint32_t rtos_internal_mutex_registry_count(void)
 {

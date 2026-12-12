@@ -52,7 +52,7 @@
 - 单独检查 GCC 扩展汇编的 clobber、操作数约束、异常帧、指令屏障和 ABI 对齐。涉及 SVC/PendSV 时从最终 ELF 查真实符号和反汇编。
 - 尽量保持对外声明、逐项契约、示例、设计文档和 API 索引同步。使用现有等待协议、临界区和存活校验。变更内核热路径时确认对 IRQ 屏蔽时间、栈和 RAM 的影响。
 
-项目贡献要求见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+可对照 [应用示例](../../examples/README.md) 核对参数、对象寿命和错误处理。
 
 ### 制作 RAM 与栈预算
 
@@ -65,18 +65,18 @@
 | RTOS 堆 | 默认预留 32 KiB，运行中查询总空闲与最大连续可分配字节 | `rtos_heap_get_free()`、`rtos_heap_get_max_alloc()`。 |
 | USB 专用区 | 按实际启用类计入 OSAL 池、端点缓冲、工作任务栈、MSC 介质和 USB 专用池 | USB 符号及 map。默认 32 KiB RAM 盘和 USB 专用池各单独占用存储。 |
 
-静态 RTOS 堆、静态任务栈和 USB 池通常已经包含在 `.bss` 中。预算表中的细项用于解释总量来源，汇总链接占用时只加一次。当前 F446 FLASH 链接脚本把 RAM 定为 128 KiB。若应用使用 C 库分配器，F446 的 `_sbrk()` 从链接符号 `_end` 起扩展，超过由 `_estack` 扣除 MSP 最低预留所得的上界时拒绝。C 堆和 RTOS 静态堆分别计入。链接成功证明当前段布局可以放入，运行时还要覆盖动态堆碎片、栈峰值和嵌套 IRQ。配置见 [rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h)、[F446 FLASH 链接脚本](../../STM32F446RETX_FLASH.ld)、[F446 _sbrk 实现](../../Core/Src/sysmem.c) 和 [USB 构建与裁剪](usb.md)。
+静态 RTOS 堆、静态任务栈和 USB 池通常已包含在 `.bss` 中。预算表里的细项只用于解释占用来源，不要重复加总。若使用 C 库分配器，需给它独立的存储范围，核对链接符号、`_sbrk` 边界与并发保护。
 
 测栈时分别观察当前栈指针、历史水印和栈哨兵告警。水印以填充值仍然存在的范围为依据，代表到目前为止观察到的消耗。加大输入、使 FPU 分支执行并覆盖深层异常路径后再决定余量。任务水印不能代替 MSP 预算。低频在任务中查询性能统计，多任务整表查询可能在临界区内扫描多份栈。字段、单位和查询上下文见 [性能监视器](kernel.md)。
 
 ### 移植时审查接口与最终镜像
 
-1. 在新板上把 CPU/FPU、浮点 ABI、IRQ 优先级位数、分组、时钟与启动文件作为一个组合核对。当前端口的路径是 GCC Cortex-M4F/M7F，Cortex-M7 的链接布局和缓存属性需要在目标工程指定。
-2. 看最终 ELF 的向量表和反汇编。F446 默认直接引用 `rtos_port_svc_handler` 和 `rtos_port_pend_sv_handler`。汇编开关 `RTOS_HIL_VECTOR_WRAPPERS` 改用 `SVC_Handler` 和 `PendSV_Handler`，两个裸函数均尾跳到端口。检查包装入口在 `-O0` 下的指令，以及 SysTick 和 HAL 时基各由哪条路径推进。
+1. 将 CPU、FPU、浮点 ABI、IRQ 优先级位数、分组、时钟及启动文件放在一起核对。Cortex-M7 还需确认链接布局和缓存属性。
+2. 查看最终向量表和反汇编。PendSV 与主线核的 SVC 可直接指向端口处理函数，也可使用保留 MSP 和异常返回码的汇编尾跳。
 3. 核对每个调用 RTOS 的真实外设 IRQ 的编码优先级。F446 默认阈值 `0x50`，逻辑优先级 5～15 的 IRQ 才能使用各自允许的接口。较高紧迫度 IRQ 只执行外设服务及必要记录，把需访问 RTOS 的工作交给合法 IRQ 或任务。移植时核对实际优先级位数和分组。
 4. 有 DMA 的目标另核对设备可访问的 RAM、缓存属性、地址和长度对齐，以及 CPU 与 DMA 交接时相应的缓存维护。移植完成前用已知序号和校验数据检查实际总线传输及重用后的缓冲内容。
 
-参考 [端口源码](../../BitRTOS/Port/GCC/ARM_CM4F_CM7F/port.c)、[F446 向量文件](../../Core/Startup/startup_stm32f446retx.s) 和 [工程接入](integration.md)。
+参考 [处理器端口](../../BitRTOS/Port/README.md)与[工程接入](integration.md)。
 
 ## 建立排障现场
 
@@ -105,11 +105,9 @@
 
 ### 构建成功但运行了错误版本
 
-1. 核对实际编译命令和参与链接的对象。同一个 make 目标改宏后可能复用旧对象，变体标记只覆盖脚本支持的流程。
-2. Windows 缺少兼容的 `rm` 时，`build_fw.ps1 -Clean` 中 make 的清理步骤可能出错但仍继续。以日志和实际重编译的对象为准。需要隔离重建时，使用独立输出目录，并确认生成路径。
-3. 核对烧写校验、实际 ELF 和串口结束标记。`restore_project.ps1 -Rebuild` 用于恢复规范规则和重建，重编译范围仍应查看日志。缺少结束行时将采集记录为不完整。
-
-历史源码和固件应与各自的版本身份对应。检查仓库换行设置可用 `git config --show-origin --get core.autocrlf`。构建和烧写步骤见 [HIL 入口](../../hil/README.md)。
+1. 核对实际编译命令和参与链接的对象。构建系统可能复用在旧宏定义下生成的对象。
+2. 为每组平台配置分配独立的构建目录，切换宏、头文件路径或端口后完整重编。
+3. 检查下载地址和烧写校验，确认调试器加载的 ELF 与正在运行的固件一致。
 
 ## 静默错误的定位
 
@@ -161,18 +159,16 @@ x/wx 0xe000ed04
 
 ### 任务切换或首次启动出现异常
 
-1. 保存串口第一份报告，或用调试器读 `g_fault`。记录 `exc_return`、`sp`、MSP/PSP、CFSR/HFSR/SHCSR、BFAR/MMFAR 有效位和 `FAULT|MASK`。
-2. 读帧前核对模式、栈选择、帧类型和地址范围。F446 在 SP 未对齐、核心帧超出 SRAM 或 CFSR 显示硬件压栈失败（MSTKERR、STKERR）时置 `frame_valid=0`，跳过帧解引用。MMFSR 的 bit 3 表示出栈失败 MUNSTKERR，bit 5 表示惰性浮点保存失败 MLSPERR。遇到这些错误仍要独立确认帧内容可信。Thread/PSP 现场可关联当前任务，Handler 现场应先识别实际异常。
+1. 首先保存异常返回值、SP、MSP 和 PSP。根据处理器支持情况记录 CFSR、HFSR、SHCSR 和地址有效位，以及中断屏蔽寄存器。
+2. 读帧前核对模式、栈选择、帧类型和地址范围。以 F446 为例，若 SP 未对齐、核心帧越过 SRAM 或硬件压栈失败（MSTKERR、STKERR），应跳过帧解引用。MMFSR 位 3 指示出栈失败，位 5 指示惰性浮点保存失败。遇到这些错误也需独立确认帧内容是否可信。
 3. 从有效帧提取 PC、LR 和 xPSR，用实际烧录的 ELF 查符号。非精确总线错误可能让 PC 指到随后指令，需结合前后反汇编和外设操作。BFAR/MMFAR 各自以 CFSR 中对应的有效位为准。故障升级成 HardFault 后仍要查 CFSR，处理故障时再次异常也有可能导致处理器 lockup。
-4. 从最终 ELF 检查 SVC/PendSV 的实际入口。若故障只在 `-O0` 出现，分别记录初次 SVC 与多次切换期间 MSP 的变化。旧包装函数生成的 `push {r7}` 会造成 PendSV 后 MSP 下降四字节，也可能破坏任务 R7。核对包装入口、任务交错与浮点上下文，再用同一触发条件做对照。
+4. 在最终 ELF 中核对 SVC 和 PendSV 入口。若故障只在 `-O0` 出现，观察初次启动与多次切换后 MSP 是否平衡。跳板若生成 `push {r7}` 后直接跳转，可能泄漏 MSP 空间并破坏任务 R7。
 
 符号化示例为 `arm-none-eabi-addr2line -f -C -e Debug/BitRTOS.elf 0x08001234`。执行时换入实际 ELF 路径与 PC 地址。
 
-`FAULT|MASK` 行以固定宽度十六进制给出 `basepri`、`primask`、`faultmask` 和 `crit_depth`。F446 默认通过有等待上限的 USART2 轮询输出报告。TCB 的 `top_of_stack` 是上次保存位置，报告中的 `Frame SP` 是异常压栈后的地址。若核心帧位于有效任务栈内，栈高地址减去 `Frame SP` 得到包含异常帧的 `Stack usage`，`Frame SP` 减去栈低地址得到 `Stack free`。两数相加为报告中的任务栈大小。
-
-F446 参考固件会通过 USART2 输出 `BOOT|FAIL|步骤|status=错误码`，在内核、队列、事件、接收启动、USB 或任务创建失败时停机。出现该行应先检查所报步骤的依赖和返回值。日常固件的栈溢出与断言钩子默认停机，只有自测和健壮性夹具覆盖栈溢出钩子并允许返回。故障捕获始终保留，串口数字命令注入故障只在显式编译 `FIRMWARE_FAULT_TASKS=1` 的专用固件中可用。
-
-深入解码见 [HardFault 专项参考](../hardfault_debug.md)、[故障捕获源码](../../Core/Src/stm32f4xx_it.c)、[本项目 CMSIS](../../Drivers/CMSIS/Include/core_cm4.h) 和 [MSP 板上回归](../logs/2026-11-11.md#msp-regression)。架构寄存器说明可查 [Arm Cortex-M4 手册](https://documentation-service.arm.com/static/5f2ac76d60a93e65927bbdc5) 和 [ST PM0214](https://www.st.com/resource/en/programming_manual/pm0214-stm32-cortexm4-mcus-and-mpus-programming-manual-stmicroelectronics.pdf)。
+TCB 的 `top_of_stack` 是上次保存位置。若可信的异常帧位于当前任务栈中，
+栈高地址减去压栈后的 SP 可估算含异常帧的占用，SP 减去栈低地址可估算剩余空间。
+Handler 使用的 MSP 需单独分析。故障路径应避免依赖可能停滞的 HAL 时基、队列和堆。
 
 ### 核对 USB 数据与调试串口
 
@@ -191,12 +187,6 @@ F446 参考固件会通过 USART2 输出 `BOOT|FAIL|步骤|status=错误码`，�
 
 主张端到端期限时，将释放到就绪、就绪到运行及处理到业务提交分别观察。开启热统计后，可在当前任务调用两次 `rtos_perf_get_task(NULL, ...)`。先用 `switch_count` 判断采样间是否切换，再用窗口内的 DWT 或 Tick 增量核对 `run_cycles`。查询用的 TCB 地址须在受测期间有效。约 24.8 天的有限等待上限和约 49.7 天的 Tick 回绕周期都以 1000 Hz 为前提，系统在 Tick 回绕后继续运行。实现见 [rtos_perf.c](../../BitRTOS/Services/rtos_perf.c)，时间判读见 [内核与端口](kernel.md)。
 
-## 复现与交付
-
-先写下可证伪的假设和最小触发条件，再选择已有夹具。涉及端口时覆盖屏蔽保存、任务阻塞返回以及两类 IRQ 优先级的 API 契约。涉及 IPC 时覆盖超时、删除、挂起、竞争、重建和失败输出。负向用例应能被独立判据检出。
-
-将版本、配置、目标、触发输入、期望与实际、命令及完整输出写入交付记录，标明通过、负向预期结果、未覆盖项和日常固件恢复状态。区分静态检查、编译、部分链接、宿主模拟、寄存器观察和真实板测。工具启动失败、探针缺失或无结束标记的采集应按实际完成的阶段记录。查阅 [HIL 夹具](../../hil/README.md)、[采集与共享总线故障复现](../../hil/README.md#44-采集租约监督与共享总线恢复) 和 [历史结果](../logs/2026-11-11.md)。
-
 ## 让代码助手安全地修改固件
 
 提供芯片、实际配置、对象声明位置、调用上下文、等待上限、资源拥有者和失败处理要求。先要求沿头文件、逐项契约、生产实现及现有示例确认符号，再生成代码。涉及 IRQ 时间边界时，同时给出优先级分组和逻辑优先级，涉及缓存时给出链接区域、尺寸和接管方向。
@@ -208,4 +198,4 @@ F446 参考固件会通过 USART2 输出 `BOOT|FAIL|步骤|status=错误码`，�
 3. 以实际交叉编译器和目标配置编译，核对链接所需的端口、板级驱动和弱符号。
 4. 对并发边界给出输入、预期状态和可独立判定的结果。用板上状态变化及业务输出确认行为。
 
-可从 [AI 项目入口](../../AGENTS.md) 和 [可编译示例](../ai/examples/README.md) 开始。
+可从 [AI 项目入口](../../AGENTS.md) 和 [可编译示例](../../examples/README.md) 开始。

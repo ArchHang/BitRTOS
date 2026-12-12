@@ -47,22 +47,6 @@ extern volatile uint32_t rtos_port_saved_mask;
  *  @param nesting Invalid count; assertions disabled means leave state unchanged. */
 void rtos_port_critical_nesting_error(uint32_t nesting);
 
-/* Fault-injection boundaries exist only in the dedicated HIL firmware. */
-#if defined(RTOS_HIL_CRITICAL_TEST)
-#define RTOS_PORT_TEST_ENTER_MASKED (1U)
-#define RTOS_PORT_TEST_ENTER_SAVED (2U)
-#define RTOS_PORT_TEST_ENTER_COUNTED (3U)
-#define RTOS_PORT_TEST_EXIT_COUNTED (4U)
-#define RTOS_PORT_TEST_EXIT_RESTORED (5U)
-
-/** @brief Inject a pending hardware IRQ at a critical-state transition.
- *  @param stage One of RTOS_PORT_TEST_*; never present in production builds. */
-void rtos_port_critical_test_hook(uint32_t stage);
-#define RTOS_PORT_CRITICAL_TEST_HOOK(stage) rtos_port_critical_test_hook(stage)
-#else
-#define RTOS_PORT_CRITICAL_TEST_HOOK(stage) ((void)0)
-#endif
-
 /**
  * @brief 进入临界区: 屏蔽 RTOS 系统调用级中断(内联, 支持嵌套)。
  * @details 使用 BASEPRI_MAX 屏蔽优先级数值 >= MAX_SYSCALL_INTERRUPT_PRIORITY
@@ -94,7 +78,6 @@ static inline void rtos_port_enter_critical(void)
 #else
     previous_mask = previous_primask;
 #endif
-    RTOS_PORT_CRITICAL_TEST_HOOK(RTOS_PORT_TEST_ENTER_MASKED);
     /* BASEPRI alone cannot protect this shared transaction from priorities
      * above the syscall threshold. PRIMASK covers the entire publication. */
     uint32_t nesting = rtos_port_crit_nest;
@@ -108,10 +91,8 @@ static inline void rtos_port_enter_critical(void)
     }
     if (nesting == 0U) {
         rtos_port_saved_mask = previous_mask;
-        RTOS_PORT_CRITICAL_TEST_HOOK(RTOS_PORT_TEST_ENTER_SAVED);
     }
     rtos_port_crit_nest = nesting + 1U;
-    RTOS_PORT_CRITICAL_TEST_HOOK(RTOS_PORT_TEST_ENTER_COUNTED);
 #if RTOS_CONFIG_USE_BASEPRI
     __asm__ __volatile__(" msr primask, %0 \n" :: "r"(previous_primask) : "memory");
 #endif
@@ -136,7 +117,6 @@ static inline void rtos_port_exit_critical(void)
     }
     nesting--;
     rtos_port_crit_nest = nesting;
-    RTOS_PORT_CRITICAL_TEST_HOOK(RTOS_PORT_TEST_EXIT_COUNTED);
     if (nesting == 0U) {
 #if RTOS_CONFIG_USE_BASEPRI
         __asm volatile(" msr basepri, %0 \n" :: "r"(rtos_port_saved_mask) : "memory");
@@ -144,7 +124,6 @@ static inline void rtos_port_exit_critical(void)
         __asm volatile(" msr primask, %0 \n" :: "r"(rtos_port_saved_mask) : "memory");
 #endif
     }
-    RTOS_PORT_CRITICAL_TEST_HOOK(RTOS_PORT_TEST_EXIT_RESTORED);
 #if RTOS_CONFIG_USE_BASEPRI
     __asm__ __volatile__(" msr primask, %0 \n" :: "r"(previous_primask) : "memory");
 #endif

@@ -984,35 +984,4 @@ __WEAK int usbd_msc_sector_write(uint8_t busid, uint8_t lun, uint32_t sector, ui
     return 0;
 }
 
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-/* Pure protocol injection for on-board audit builds; endpoint I/O is wrapped.
- * The production CBW decoder performs all validation under test. */
-bool usbd_msc_audit_decode(uint8_t lun, uint8_t command, uint32_t sector,
-                           uint32_t blocks)
-{
-    memset(&g_usbd_msc[0], 0, sizeof(g_usbd_msc[0]));
-    mass_ep_data[0][MSD_IN_EP_IDX].ep_addr = 0x84U;
-    g_usbd_msc[0].max_lun = CONFIG_USBDEV_MSC_MAX_LUN - 1U;
-    g_usbd_msc[0].scsi_blk_nbr[0] = 64U;
-    g_usbd_msc[0].scsi_blk_size[0] = 512U;
-    struct CBW *cbw = &g_usbd_msc[0].cbw;
-    cbw->dSignature = MSC_CBW_Signature;
-    cbw->bLUN = lun;
-    cbw->bmFlags = 0x80U;
-    cbw->bCBLength = 10U;
-    cbw->CB[0] = command;
-    cbw->dDataLength = 8U;
-    if (command == SCSI_CMD_READ10) {
-        cbw->dDataLength = blocks * 512U;
-        cbw->CB[2] = sector >> 24;
-        cbw->CB[3] = sector >> 16;
-        cbw->CB[4] = sector >> 8;
-        cbw->CB[5] = sector;
-        cbw->CB[7] = blocks >> 8;
-        cbw->CB[8] = blocks;
-    }
-    return SCSI_CBWDecode(0U, sizeof(struct CBW));
-}
-#endif
-
 #endif /* RTOS_CONFIG_USE_USB && RTOS_CONFIG_USB_USE_MSC */

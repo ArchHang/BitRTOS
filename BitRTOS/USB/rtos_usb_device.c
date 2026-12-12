@@ -148,7 +148,7 @@ static inline uint32_t cdc_rx_advance(uint32_t cursor, uint32_t count)
 
 #if RTOS_CONFIG_USB_USE_HID
 /* 自定义厂商定义 HID 报告描述符: 64 字节 Input 报告 + 64 字节 Output 报告。
- * 主机侧可用 hidapi 或 CherryUSB 的 tools/test_srcipts/test_hid_inout.py 测试。 */
+ * 主机侧可用 hidapi 收发报告。 */
 static const uint8_t s_hid_report_descriptor[] = {
     0x06, 0x00, 0xFF, /* Usage Page (Vendor Defined 0xFF00) */
     0x09, 0x01,       /* Usage (0x01) */
@@ -967,90 +967,5 @@ int rtos_usb_hid_read(uint8_t busid, uint8_t *buf, uint32_t len, uint32_t timeou
 }
 
 #endif /* RTOS_CONFIG_USB_USE_HID */
-
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-/* Audit-only transport seam: tests run real CDC/HID APIs and callbacks, while
- * linker wrappers replace endpoint register access. No USB device is opened. */
-int rtos_usb_audit_begin(void)
-{
-    rtos_usb_cdc_dev_t *dev = &s_cdc_dev[0];
-    memset(dev, 0, sizeof(*dev));
-    dev->rx_sem = rtos_usb_sem_create(0U, 1U);
-    dev->tx_sem = rtos_usb_sem_create(0U, 1U);
-    dev->tx_mutex = rtos_usb_mutex_create();
-#if RTOS_CONFIG_USB_USE_HID
-    dev->hid_rx_sem = rtos_usb_sem_create(0U, 1U);
-    dev->hid_tx_sem = rtos_usb_sem_create(0U, 1U);
-    dev->hid_tx_mutex = rtos_usb_mutex_create();
-    if (!dev->hid_rx_sem || !dev->hid_tx_sem || !dev->hid_tx_mutex) {
-        return -1;
-    }
-#endif
-    dev->connected = true;
-    return (dev->rx_sem && dev->tx_sem && dev->tx_mutex) ? 0 : -1;
-}
-
-void rtos_usb_audit_event(uint8_t event)
-{
-    rtos_usb_cdc_event_handler(0U, event);
-}
-
-/** @brief Inject a CDC endpoint completion with a test-transport packet size. */
-void rtos_usb_audit_cdc_in(uint32_t nbytes, uint16_t mps)
-{
-    RTOS_ASSERT_ISR_OK();
-    cdc_handle_in_completion(0U, nbytes, mps);
-}
-
-void rtos_usb_audit_hid_rx(const uint8_t *data, uint32_t length)
-{
-#if RTOS_CONFIG_USB_USE_HID
-    length = RTOS_USB_MIN(length, HID_MPS);
-    memcpy(s_cdc_dev[0].hid_ep_out_buf, data, length);
-    rtos_usb_hid_out(0U, HID_OUT_EP, length);
-#else
-    (void)data;
-    (void)length;
-#endif
-}
-
-void rtos_usb_audit_end(void)
-{
-    rtos_usb_cdc_dev_t *dev = &s_cdc_dev[0];
-    rtos_usb_sem_delete(dev->rx_sem);
-    rtos_usb_sem_delete(dev->tx_sem);
-    rtos_usb_mutex_delete(dev->tx_mutex);
-#if RTOS_CONFIG_USB_USE_HID
-    rtos_usb_sem_delete(dev->hid_rx_sem);
-    rtos_usb_sem_delete(dev->hid_tx_sem);
-    rtos_usb_mutex_delete(dev->hid_tx_mutex);
-#endif
-    memset(dev, 0, sizeof(*dev));
-}
-#endif
-
-#if defined(RTOS_HIL_USB_CDC_CURSOR_TEST)
-/* Seed an empty test ring and inject bytes through the real receive callback. */
-void rtos_usb_cdc_cursor_test_seed(uint32_t total)
-{
-    rtos_usb_cdc_dev_t *dev = &s_cdc_dev[0];
-    memset(dev->rx_buf, 0, sizeof(dev->rx_buf));
-#if !RTOS_USB_IS_POW2(RTOS_CONFIG_USB_CDC_RX_BUF_SIZE)
-    total %= RTOS_CONFIG_USB_CDC_RX_BUF_SIZE;
-#endif
-    dev->rx_head = total;
-    dev->rx_tail = total;
-}
-
-bool rtos_usb_cdc_cursor_test_push(const uint8_t *data, uint32_t count)
-{
-    if ((data == NULL) || (count > RTOS_CONFIG_USB_CDC_EP_OUT_BUF_SIZE)) {
-        return false;
-    }
-    memcpy(s_cdc_dev[0].ep_out_buf, data, count);
-    rtos_usb_cdc_bulk_out(0U, CDC_OUT_EP, count);
-    return true;
-}
-#endif
 
 #endif /* RTOS_CONFIG_USE_USB */

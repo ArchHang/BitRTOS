@@ -1,8 +1,6 @@
 # 服务、性能与USB公共API契约
 
-基准：87bfbe4a6efc50f9b828128c713a1b5af2900ef8；逐项读取公共头及实际实现。
-公共上下文、单位和证据纪律见[AI入口](README.md)。本文件描述当前行为与调用者责任，
-不增加内核能力；公开头中供内核使用的导出符号明确分类，不能因可链接就当应用API。
+本页说明软件定时器、性能观测、看门狗及 USB 的接口职责和使用限制。公共调用约定见 [AI 辅助开发指南](README.md)。
 原型对应声明；内联函数展示定义头。NULL错误指RTOS_ERR_NULL，其他大写状态加RTOS_ERR_前缀，OK指RTOS_OK。
 
 ## 数据类型与共同边界
@@ -109,8 +107,8 @@ USB开启而HID或MSC关闭时，HID read/write仍有返回0的真实函数，MS
 
 `RTOS_CONFIG_USE_USB`、`RTOS_CONFIG_USB_USE_HID`、`RTOS_CONFIG_USB_USE_MSC` 可通过构建宏覆盖。
 更改配置后全量重编。关闭 USB 时，三个 USB 适配实现及六个内置 CherryUSB 实现同时裁剪，
-F446 参考应用跳过设备初始化和 USB 任务。USB_DEVICE_MODE/HOST_MODE 不能代替该总开关。
-主机模式宏仅提供配置基础，当前工程不包含完整USB host集成/硬件验证。
+应用也应跳过设备初始化和 USB 任务。USB_DEVICE_MODE/HOST_MODE 不能替代总开关。
+当前适配提供 USB 设备路径，主机模式需要另行集成。
 USB_NOCACHE_RAM_SECTION默认空、对齐默认4字节，不能泛化成已经解决其他目标的D-cache/总线可访问性。
 
 ## 定时器与性能逐项契约
@@ -419,7 +417,7 @@ rtos_status_t rtos_perf_get_all_tasks_basic(rtos_perf_task_t *stats_array, uint3
 - 不阻塞。临界区内逐项复制任务字段，完全跳过栈扫描。退出后只根据值拷贝换算百分比和微秒。不会推进全局窗口。
 - 成功返回 OK。仅提供栈总字节数，栈已用、空闲值和 `RTOS_PERF_VALID_STACK` 均为零。窗口 CPU 仍需单独检查有效位。
 - 输出数组为空返回 NULL 错误，容量为零返回 PARAM，失败不改写数组和条数。监控关闭时宏求值各参数一次，返回 PARAM。
-- [声明](../../BitRTOS/Core/Inc/rtos_perf.h)和[实现](../../BitRTOS/Services/rtos_perf.c)，用法见[观察示例](examples/observation.c)。
+- [声明](../../BitRTOS/Core/Inc/rtos_perf.h)和[实现](../../BitRTOS/Services/rtos_perf.c)，用法见[观察示例](../../examples/observation.c)。
 
 <a id="api-rtos_perf_get_cpu_usage"></a>
 
@@ -1663,7 +1661,7 @@ int usbd_msc_sector_write(uint8_t busid, uint8_t lun, uint32_t sector, uint8_t *
 所有调用都使用同一 32 位单调时基，允许同一时刻重复采样及跨零回绕。两次有效采样之间
 最多经过 `INT32_MAX` 个单位。若时钟停走或间隔达到整圈，单凭 32 位读数无法判断。
 时间戳在进入 API 之前取得。若调用被抢占且新样本已先到达，应重新采集并核对当前业务进度。
-示例见 [timer.c](examples/timer.c) 的 `ai_example_watchdog_sample`。
+示例见 [timer.c](../../examples/timer.c) 的 `ai_example_watchdog_sample`。
 
 <a id="api-rtos_watchdog_init"></a>
 

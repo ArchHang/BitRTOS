@@ -12,7 +12,7 @@
 
 ## 3. 构建成功但运行不是预期版本
 
-检查实际构建、烧录、符号和采集结束标记。见[构建成功但运行了错误版本](../developer/engineering.md#构建成功但运行了错误版本)。
+检查编译配置、烧录地址和符号文件。见[构建成功但运行了错误版本](../developer/engineering.md#构建成功但运行了错误版本)。
 
 ## 4. 程序仍运行，但中断或业务没有进展
 
@@ -30,6 +30,6 @@
 
 见[核对 USB 数据与调试串口](../developer/engineering.md#核对-usb-数据与调试串口)和[性能现场的读数规则](../developer/engineering.md#性能现场的读数规则)。
 
-## 8. 复现与交付清单
+## 8. 审查生成的代码
 
-见[复现与交付](../developer/engineering.md#复现与交付)和[审查代码助手生成的固件](../developer/engineering.md#让代码助手安全地修改固件)。
+按[应用审查步骤](../developer/engineering.md#让代码助手安全地修改固件)核对调用上下文、对象寿命、失败处理和板级依赖。

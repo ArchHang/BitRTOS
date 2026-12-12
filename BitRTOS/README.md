@@ -48,8 +48,7 @@ BitRTOS/
 
 `rtos_heap.c` 实现 `rtos_heap.h` 声明的通用堆 API。分配按地址 first-fit 搜索，检查点可跳过
 已知不足的前缀。释放最多合并紧邻的高地址空闲块，申请较大空间时按需合并连续空闲块。
-[内存契约](../docs/ai/contracts_ipc_memory.md#api-rtos_heap_init) ·
-[F446 堆复跑入口](../hil/README.md#f446-heap-latency)
+[通用堆契约](../docs/ai/contracts_ipc_memory.md#api-rtos_heap_init) · [固定池与所有权](../docs/developer/ipc-memory.md)
 
 就绪环与延时链共同复用 TCB 链接字段，到期处理直接把任务送回就绪集合，仍由调度器统一维护；本次不为减少文件行数增加新的热路径接口。USB 的两层 OSAL 封装合并到一个文件；CDC/HID 共享设备会话、描述符和回调状态，保持在设备文件中；MSC 存储后端单列，便于替换为实际介质。
 
@@ -82,19 +81,12 @@ flowchart TB
 4. 沿 [rtos_sem.c](IPC/rtos_sem.c) 的一次 `take/give` 跟进 [rtos_wait.c](Core/Src/rtos_wait.c)，再追踪 tick 超时及 task 的挂起、删除、改优先级路径。
 5. 按业务继续读互斥继承、队列交接、事件位、定时器及内存；USB 从 OSAL、设备会话到 MSC 后端依次阅读。
 
-## 工程迁移与兼容
+## 添加到应用工程
 
-2026-10-27 的目录重组保留公共函数名、公共头文件名及 `Core/Inc/` 路径，包括固定池仍使用
-`#include "rtos_mem.h"`。该次重组只调整源码归属。后续调度、存储与服务加固的行为和迁移约束
-以[当前设计手册](../docs/rtos_design.md)及[交付报告](../docs/logs/2026-11-11.md#hardening-release)为准，
-不能把历史重组的兼容说明扩展到全部后续修改。
+将 `Core/Inc` 作为公共包含路径，内核另需 `Core/Private`。
+编译 `Core/Src`、`IPC`、`Memory` 和 `Services` 的 C 文件，按
+[处理器端口表](Port/README.md) 选择一个入口。首次接入建议定义
+`RTOS_CONFIG_USE_USB=0`，关闭 USB 适配。需要 USB 时请按[设备接入指南](../docs/developer/usb.md)补齐组件与板级资源。
 
-自行维护编译清单的工程必须同步源码新路径，并移除旧条目，避免缺失或重复链接。`Core/Src/rtos_mem.c` 对应新 `Memory/rtos_mempool.c`；原 USB 两个文件对应新 `USB/` 三文件；历史浮点 M7 工程继续选 `Port/GCC/ARM_CM4F_CM7F/port.c` 或改选 `ARM_CM7F`。现在 `ARM_CM7` 专供不执行浮点指令的整数固件。不能只收集 `Core/Src/` 就认为已经包含全部 RTOS 功能。
-
-内核及需要私有协议的测试编译需增加 `Core/Private/` 头文件搜索路径；应用继续以公共头文件为入口。`rtos_internal.h` 不是兼容 API，依赖它的外部测试或私有扩展需调整 include 搜索路径。不要为解决编译错误把内部声明复制到应用头文件。
-
-F446 演示工程的启动文件、链接脚本、HAL/CMSIS 和中断配置仍位于仓库顶层 `Core/` 与 `Drivers/`。处理器端口目录名表示实现适用范围，不能据此推断所有 M7 型号、FPU/缓存配置均已完成硬件验证。USB 设备文件中的 FIFO 划分属于 F446 DWC2 集成策略，移植时需重新核对。
-
-历史 HIL 证据保留测试时的旧路径和源码身份；它们说明当时的验证范围。本次目录重组后的编译和板上回归应以新一轮日志为准，不能把历史 PASS 自动当作新布局已验证。测试入口见 [HIL 说明](../hil/README.md)。
-
-本轮文件映射、编译结果、测试迁移纠正与清理记录见[2026-10-27 源码重组记录](../docs/logs/2026-10-27.md#source-reorganization)。
+应用通过 `rtos.h` 使用公共接口。更换端口、升级内核或修改配置后要完整重编，
+以免任务控制块、内存池或性能快照结构的布局不一致。

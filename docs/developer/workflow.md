@@ -19,18 +19,18 @@
 
 ## 1. 先跑通软件生产者
 
-将 [handbook.c](../ai/examples/handbook.c) 和 [ai_examples.h](../ai/examples/ai_examples.h) 加入应用工程。保留目标板的时钟、异常向量和外设前置初始化，选择 `ai_example_handbook_start()` 作为本示例的唯一 RTOS 启动入口。如果项目已有 `rtos_init()` 和 `rtos_start()`，按下一节的顺序接入 `ai_example_handbook_pipeline_init()`。
+将 [handbook.c](../../examples/handbook.c) 和 [ai_examples.h](../../examples/ai_examples.h) 加入应用工程。保留目标板的时钟、异常向量和外设前置初始化，选择 `ai_example_handbook_start()` 作为本示例的唯一 RTOS 启动入口。如果项目已有 `rtos_init()` 和 `rtos_start()`，按下一节的顺序接入 `ai_example_handbook_pipeline_init()`。
 
 `ai_example_handbook_start()` 依次初始化内核、初始化流水线、创建周期生产者任务并启动调度。从这个函数返回时，应将实际错误码交给板级启动失败路径。示例的初始化最多尝试一次，失败后保持生产源关闭，由应用进入安全状态或复位。
 
 周期生产者的优先级为 12，使用 `rtos_task_delay_until()` 按 20 tick 推进相位，每次发布样本值 42。默认 1000 Hz 下 20 tick 名义上约为 20 ms。改变 Tick 频率后应重新核对应用周期。消费者比周期生产者的优先级更高，正常工作时大部分时间阻塞在接收上。生产者仅会在队列满时阻塞，等待上限为 10 tick。拒收的消息被跳过，应用错误提示位置位。
 
-[周期与截止时间](kernel.md) · [示例入口和类型声明](../ai/examples/ai_examples.h)
+[周期与截止时间](kernel.md) · [示例入口和类型声明](../../examples/ai_examples.h)
 
 ## 2. 把设备 IRQ 接到队列
 
 1. 板级代码先完成外设前置配置，保持采样源及其 IRQ 关闭。调用 `rtos_init()`，再调用 `ai_example_handbook_pipeline_init()` 并检查结果。流水线函数依次初始化队列、结果互斥锁、事件组和消费者的静态任务。
-2. 配好 IRQ 优先级。当前 F446 工程使用四个抢占优先级位，允许调用内核的逻辑优先级范围为 5 至 15。相同约束也适用于 HAL 回调内间接调用队列的路径。
+2. 配好 IRQ 优先级。以 F446 的四位抢占优先级分组为例，允许调用内核的逻辑优先级范围为 5 至 15。相同约束也适用于 HAL 回调内间接调用队列的路径。
 3. 使用普通任务在调度器已经运行后清理板级待决状态并启动生产源。对照芯片外设定义决定先读取还是先确认中断源，避免将采样事件漏掉或重入。
 4. IRQ 取得采样值和序号后，调用 `ai_example_handbook_publish_from_isr()`。仅检查状态、更新短小的统计或按应用规则丢样，完整处理移到任务。该函数中的投递核心如下。
 
@@ -42,13 +42,13 @@ return rtos_queue_send(&handbook_queue, &message, RTOS_NO_WAIT, RTOS_FALSE);
 
 在同一队列中同时使用具有独立序列的多个生产者时，应给消息增加来源字段，分别检测各来源的缺号。示例以单一生产源演示每段的步骤。
 
-[投递函数源码](../ai/examples/handbook.c) · [队列发送契约](../ai/contracts_ipc_memory.md#rtos_queue_send)
+[投递函数源码](../../examples/handbook.c) · [队列发送契约](../ai/contracts_ipc_memory.md#rtos_queue_send)
 
 ## 3. 在任务中消费并读回
 
 消费者在 `rtos_queue_recv()` 成功后，持有结果互斥锁更新整个结构，释放后调用 `rtos_event_set()` 发送提示。读取者按以下顺序使用示例接口。
 
-1. 调用 `ai_example_handbook_wait_hint(timeout)` 等待结果提示，显式测试返回值中的 `AI_EXAMPLE_HANDBOOK_RESULT_READY` 位。其他位可能同时存在，按位检查可以避免误判。
+1. 调用 `ai_example_handbook_wait_hint(timeout)` 等待结果提示，显式检查返回值中的 `AI_EXAMPLE_HANDBOOK_RESULT_READY` 位。其他位可能同时存在，按位检查可以避免误判。
 2. 调用 `ai_example_handbook_read_result(&result)`。只有返回 `RTOS_OK` 时才可使用输出。尚未完成过一次处理或获取结果锁超时时均可能返回 `RTOS_ERR_TIMEOUT`，输出保留原值。
 3. 解锁后的快照独立于内部结果。慢速日志、编码或 I/O 在持锁之外执行。下一次读取可能看到更新的序号，若需要保留中间的全部样本，应从消息投递阶段建立对应交付契约。
 4. 需要多个读取者时，把清除事件位的责任交给明确的等待者，其他任务按业务需求读快照或使用各自的通知。共享结果的完整性由互斥锁保护。
@@ -57,7 +57,7 @@ return rtos_queue_send(&handbook_queue, &message, RTOS_NO_WAIT, RTOS_FALSE);
 
 [事件等待契约](../ai/contracts_ipc_memory.md#rtos_event_wait) · [互斥锁获取契约](../ai/contracts_ipc_memory.md#rtos_mutex_take)
 
-## 4. 设计超载、停机和验证
+## 4. 处理过载和停机
 
 缓冲深度应覆盖工作任务可能不能服务队列时累积的样本量。例如独立 IRQ 每 2 ms 产生一条消息，若消费者最长可能停顿 12 ms，估算时应考虑 6 个采样间隔、窗口两端的相位关系和进入停顿前的已有积压。容量 8 是否足够，取决于最坏阻塞时间、服务速率和峰值连续次数。持续产量超过消费能力时，任何有限容量都会填满。
 
@@ -72,4 +72,4 @@ return rtos_queue_send(&handbook_queue, &message, RTOS_NO_WAIT, RTOS_FALSE);
 
 调试时可依次观察生产、投递、消费和结果读取四个阶段。各阶段用相同的序号关联一次业务请求。多上下文读取计数器时应使用合适的同步，并把日志输出移到低优先级任务，避免日志本身改变 IRQ 时序。
 
-[关闭与现场诊断](engineering.md) · [源码示例及构建入口](../ai/examples/README.md)
+[关闭与现场诊断](engineering.md) · [源码示例及构建入口](../../examples/README.md)

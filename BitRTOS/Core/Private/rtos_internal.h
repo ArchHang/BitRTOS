@@ -48,15 +48,6 @@ void rtos_port_compensate_ticks(uint32_t skipped);
 
 /* ============================== 阻塞许可守卫 ============================== */
 
-/* Dedicated HIL builds may interrupt the pre-exclusion liveness window. */
-#if defined(RTOS_HIL_OBJECT_LIFETIME)
-void rtos_hil_object_access_hook(const void *object, uint32_t site);
-#define RTOS_INTERNAL_OBJECT_ACCESS_HOOK(object, site) \
-    rtos_hil_object_access_hook((object), (site))
-#else
-#define RTOS_INTERNAL_OBJECT_ACCESS_HOOK(object, site) ((void)0)
-#endif
-
 /** @brief Check whether leaving the API's critical section can dispatch PendSV.
  *  @return RTOS_TRUE if the API owns the outermost section and the caller had no IRQ mask. */
 rtos_bool_t rtos_internal_port_can_block(void);
@@ -72,8 +63,6 @@ rtos_bool_t rtos_internal_port_can_block(void);
  *          `process_delayed_tasks()` 不再运行。此时若把任务阻塞掉(延时/等信号量/
  *          等队列...), 它既不会被 tick 唤醒、也不会有超时到期, 即**永久挂死**,
  *          且没有任何错误码或断言提示。
- *          这不是理论推演: 真机实测 `rtos_sched_suspend()` 之后调用
- *          `rtos_task_delay(60)` 永不返回(见 docs/rtos_testing_report.md §10.1)。
  *
  *          契约(修复后): **挂起调度器期间, 凡会阻塞的 API 一律立即返回
  *          `RTOS_ERR_SCHED`, 不做任何阻塞**。非阻塞路径(如 `RTOS_NO_WAIT`、

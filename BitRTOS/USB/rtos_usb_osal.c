@@ -271,10 +271,6 @@ void rtos_usb_irq_dispatch(uint32_t irqn)
     const rtos_usb_isr_entry_t *const entry = find_isr_entry(irqn);
     if ((entry != NULL) && (entry->handler != NULL)) {
         handler = entry->handler;
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-        extern void audit_usb_irq_pair_inject(uint32_t key);
-        audit_usb_irq_pair_inject(irqn);
-#endif
         arg = entry->arg;
     }
     /* 回调可以调用 RTOS API，应在恢复进入时的中断屏蔽后执行。 */

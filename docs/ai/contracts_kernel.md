@@ -1,7 +1,6 @@
 # 内核、任务、调度与移植层公共契约
 
-初始基准：`87bfbe4a6efc50f9b828128c713a1b5af2900ef8`。本页随当前源码维护，
-按公共头和实际实现记录行为与调用者约束。
+本页按公共头和实现记录行为与调用者约束。
 公共头既有应用API，也有内核/移植导出，“可见”不等于应用可直接调用。
 
 ## 检索与共用前提
@@ -10,9 +9,9 @@
 再查 [公共实现](../../BitRTOS/Port/GCC/common/cortex_m.inc) 和对应的
 [基线](../../BitRTOS/Port/GCC/common/baseline_context.inc) 或 [主线](../../BitRTOS/Port/GCC/common/mainline_context.inc) 汇编。
 
-- 搜索完整符号名，或使用稳定锚点`#api-符号名`；机器导航见[metadata_kernel.json](metadata_kernel.json)。
+- 按完整符号名或稳定锚点 `#api-符号名` 检索，机器导航见 [api_index.json](api_index.json)。
 - `application`为应用入口，`weak_hook`为可覆盖钩子；`internal_export`/`port_internal`仅内核协议，
-  `exception_entry`仅异常；`inline_port`/`port_lowlevel`要求端口协议；`hil_only`仅指定夹具。
+  `exception_entry` 仅适用于对应异常，`inline_port` 和 `port_lowlevel` 需遵循端口协议。
 - 合法syscall ISR默认指F446四位逻辑优先级5..15，编码值>=0x50。除逐项标明的只读
   寄存器/全局诊断观察外，0..4及NMI/HardFault禁止调用内核对象API。断言关闭不会放宽
   限制，也不保证运行时安全拒绝；诊断观察不授权随后修改内核状态。
@@ -653,21 +652,6 @@ void rtos_port_critical_nesting_error(uint32_t nesting);
 - 返回/失败：void；关断言后仅忽略参数，原inline已保留/恢复相关状态。
 - 寿命/所有权：不修复缺失配对；不能继续假定失败enter已增加深度。
 
-<a id="api-rtos_port_critical_test_hook"></a>
-### `rtos_port_critical_test_hook`
-
-类别：`hil_only`。声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；实现：[basepri_regressions.c](../../hil/fw/Src/basepri_regressions.c)。
-
-```c
-void rtos_port_critical_test_hook(uint32_t stage);
-```
-
-- 参数：stage：ENTER_MASKED/SAVED/COUNTED或EXIT_COUNTED/RESTORED阶段常量。
-- 上下文：仅RTOS_HIL_CRITICAL_TEST专用夹具，位于临界区事务边界。
-- 行为/阻塞：夹具提供定义并注入指定交错；生产无声明/调用。
-- 返回/失败：void，非应用兼容接口。
-- 寿命/所有权：夹具必须满足现场保存协议，应用不应补定义解决链接。
-
 <a id="api-rtos_port_enter_critical"></a>
 ### `rtos_port_enter_critical`
 
@@ -1077,19 +1061,6 @@ RTOS_PORT_ENABLE_INTERRUPTS()
 - 上下文/失败：直接清PRIMASK，不恢复原值，不替代EXIT_CRITICAL。
 - 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
 
-<a id="api-RTOS_PORT_CRITICAL_TEST_HOOK"></a>
-### `RTOS_PORT_CRITICAL_TEST_HOOK`
-
-声明/实现：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。
-
-```text
-RTOS_PORT_CRITICAL_TEST_HOOK(stage)
-```
-
-- 参数与展开：RTOS_HIL_CRITICAL_TEST时调用测试hook(stage)，阶段常量1..5；否则((void)0)，stage不求值。
-- 上下文/失败：仅夹具注入点，生产应用不应启用或依赖；宏本身不取得业务存储所有权。
-- 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
-
 ## 公开可见的全局变量
 
 <a id="api-SystemCoreClock"></a>
@@ -1099,7 +1070,7 @@ RTOS_PORT_CRITICAL_TEST_HOOK(stage)
 extern uint32_t SystemCoreClock;
 ```
 
-声明：[rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)；定义：[system_stm32f4xx.c](../../Core/Src/system_stm32f4xx.c)。
+声明见 [rtos_port.h](../../BitRTOS/Core/Inc/rtos_port.h)。定义由目标 BSP 提供，使用 CMSIS 时通常位于芯片的系统初始化单元。
 
 BSP维护的内核时钟Hz；端口启动时读取。直接改变量不会自动重配时钟树或SysTick，应通过完整BSP流程更新。
 
@@ -1158,7 +1129,6 @@ extern rtos_kernel_t rtos_kernel;
 | `RTOS_PORT_STACK_ALIGN_MASK` | STACK_ALIGNMENT-1转换为rtos_stack_t，当前7，用于栈顶向下对齐 |
 | `RTOS_PORT_EXC_RETURN_NO_FPU/WITH_FPU` | Armv6/7-M 的基本帧为 0xFFFFFFFD，Armv7E-M 浮点扩展帧为 0xFFFFFFED。Armv8-M 非安全基本帧和浮点扩展帧分别为 0xFFFFFFBC、0xFFFFFFAC |
 | `RTOS_VERSION_MAJOR/MINOR/PATCH/STRING` | 1/0/0及"1.0.0"；版本字符串不唯一标识源码/配置 |
-| `RTOS_PORT_TEST_ENTER_MASKED/ENTER_SAVED/ENTER_COUNTED/EXIT_COUNTED/EXIT_RESTORED` | RTOS_HIL_CRITICAL_TEST下分别为1/2/3/4/5；仅夹具事务阶段，不是应用状态码 |
 
 `rtos_tcb_t`是struct rtos_tcb的前向声明；sem/mutex/queue/event/timer也在types头前向声明，
 各自完整布局位于对应头文件。TCB布局受配置影响，不可跨配置混用存储或手写固定汇编偏移。

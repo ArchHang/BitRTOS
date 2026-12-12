@@ -350,8 +350,7 @@ static __attribute__((noinline)) void process_delayed_tasks(rtos_tcb_t *tcb, rto
                 /* [缺陷修复 BM-1] 摘链时同步维护优先级位图。
                  * 原实现只摘链、不清位, 使"位图 = 存在等待者的优先级集合"
                  * 这一不变式在**每次超时**后都被破坏: 位图留有陈旧位, 而链上
-                 * 已无该优先级的等待者。真机实测(FIX13 场景): 一次 5 tick 的
-                 * 信号量超时后 wait_bitmap 残留 bit13 = 8192。
+                 * 已无该优先级的等待者。
                  * 后果: rtos_internal_wake_highest_bm 的 ctz 会取到一个空分组,
                  * 只能靠其内部的"全链扫描兜底"保住正确性, 但每次 give 都退化
                  * 为 O(n) 扫描, 且位图不再是可信的观测值。
@@ -371,7 +370,7 @@ static __attribute__((noinline)) void process_delayed_tasks(rtos_tcb_t *tcb, rto
              *   1. rtos_task_notify 以 `blocked_on == (void*)tcb` 作为"该任务正在
              *      notify_wait 中"的唯一判据(见 rtos_task.c), 超时后这个标记
              *      仍是哨兵值 → 之后任意一次 notify 会把一个正在普通 delay 的
-             *      任务从延时表里摘出来提前唤醒(实测 delay(1000) 提前返回);
+             *      任务从延时表里摘出来提前唤醒。
              *   2. 对 sem/queue/mutex 超时, 陈旧对象指针会让后续诊断/遍历误判。
              * notify_wait 的哨兵值与对象指针都必须在超时路径一并作废。 */
             tcb->blocked_on = NULL;
@@ -687,10 +686,6 @@ rtos_tcb_t *rtos_sched_commit_context_switch(void)
     if (rtos_kernel.next_tcb != NULL) {
         rtos_tcb_t *prev = current_task;
         rtos_tcb_t *next = rtos_kernel.next_tcb;
-#if defined(RTOS_HIL_AUDIT_PENDSV)
-        extern void audit_usb_port_pendsv_hook(void);
-        audit_usb_port_pendsv_hook();
-#endif
 
         /* 清除 next_tcb: 切换完成后置空, 防止 PendSV 意外重入时
          * 使用过期的 next_tcb 值造成二次切换。 */

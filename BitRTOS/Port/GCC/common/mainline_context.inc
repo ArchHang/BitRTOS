@@ -2,7 +2,7 @@
  * @file    mainline_context.inc
  * @brief   GCC Armv7-M、Armv7E-M 和 Armv8-M Mainline 的异常切换。
  *
- * @details 仅有硬件浮点的端口测试 EXC_RETURN.bit4 并保存 S16..S31。
+ * @details 仅有硬件浮点的端口检查 EXC_RETURN.bit4 并保存 S16..S31。
  *          SVC 永不返回到调用者。C 无法表达 PSP 切换和异常返回语义。
  */
 /* ===== PendSV 汇编入口参数 =====
@@ -18,7 +18,7 @@
  *
  * 流程:
  *   1. 读 PSP(当前任务栈)。
- *   2. 测试 LR(EXC_RETURN).bit4: 0=扩展帧(含 FPU), 保存 S16-S31。
+ *   2. 检查 LR(EXC_RETURN).bit4: 0=扩展帧(含 FPU), 保存 S16-S31。
  *   3. 保存 R4-R11 + EXC_RETURN。
  *   4. 保存栈顶到 current_tcb->top_of_stack(汇编经偏移直存)。
  *   5. C 提交函数更新 current_tcb，以 AAPCS 的 r0 返回实际运行的 TCB。
@@ -29,7 +29,7 @@
  *        恢复 PSP 期间必须屏蔽这些 ISR，直到新任务的上下文已安装。
  * @note  为什么必须是 naked 单层: 若在体外再包一层 C 函数去记录耗时, 包装函数会把
  *        live 值分配进 r4-r11, 而本体的 stmdb/ldmia {r4-r11} 会把它替换成新任务的
- *        值, 导致包装函数尾部用脏寄存器访存(实测 BusFault IMPRECISERR)。需要切换
+ *        值, 导致包装函数尾部用脏寄存器访存(可能触发 BusFault IMPRECISERR)。需要切换
  *        耗时应在 C 提交函数内部测量，不要包在这个 naked 入口之外。
  */
 __attribute__((naked)) void rtos_port_pend_sv_handler(void)
@@ -38,7 +38,7 @@ __attribute__((naked)) void rtos_port_pend_sv_handler(void)
         " mrs  r0, psp                        \n" /* r0 = 当前 PSP */
         "                                     \n"
 #if PORT_HAS_FPU
-        " tst  lr, #0x10                      \n" /* 测试 EXC_RETURN.bit4 */
+        " tst  lr, #0x10                      \n" /* 检查 EXC_RETURN.bit4 */
         " it   eq                             \n" /* 若 bit4=0(扩展帧) */
         " vstmdbeq r0!, {s16-s31}             \n" /*   保存 S16-S31 */
 #endif
@@ -70,7 +70,7 @@ __attribute__((naked)) void rtos_port_pend_sv_handler(void)
         " ldmia r0!, {r3, lr}                 \n" /* 恢复 R3 + 新任务 EXC_RETURN */
         " ldmia r0!, {r4-r11}                 \n" /* 恢复 R4-R11 */
 #if PORT_HAS_FPU
-        " tst  lr, #0x10                      \n" /* 测试新任务帧类型 */
+        " tst  lr, #0x10                      \n" /* 检查新任务帧类型 */
         " it   eq                             \n" /* 扩展帧才恢复浮点寄存器 */
         " vldmiaeq r0!, {s16-s31}             \n" /* 恢复 S16-S31(若扩展帧) */
 #endif

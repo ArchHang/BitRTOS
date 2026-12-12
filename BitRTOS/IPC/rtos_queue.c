@@ -193,7 +193,6 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
         return RTOS_ERR_ISR;
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(queue, 3U);
     RTOS_PORT_ENTER_CRITICAL();
     /* 合法 ISR 可能在快速检查后关闭队列，进临界区后须重新校验。 */
     if (queue->is_initialized == 0U) {
@@ -276,7 +275,6 @@ static rtos_status_t queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t tim
         return RTOS_ERR_ISR;
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(queue, 4U);
     for (;;) {
         RTOS_PORT_ENTER_CRITICAL();
         /* 首次进入和防御性重试都需要重新校验队列是否有效。 */

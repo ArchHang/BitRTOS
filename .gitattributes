@@ -1,28 +1,8 @@
-# Recorded HIL digests refer to exact bytes, including original line endings.
-hil/**/*.txt -text -whitespace
-hil/**/*.json -text -whitespace
-hil/**/*.log -text -whitespace
-hil/**/*.csv -text -whitespace
-hil/evidence/**/*.patch -text -whitespace
-hil/evidence/**/*.sram binary
-hil/evidence/**/replay/**/*.c -text whitespace=cr-at-eol
-hil/evidence/**/replay/**/*.h -text whitespace=cr-at-eol
-
-# Preserve canonical CubeIDE-generated templates as recorded.
-hil/templates/** -whitespace
-
-# These offline validators are identified by exact SHA256 in the evidence.
-hil/basepri_20261025/verify_evidence.py -text
-hil/adversarial_20261025/verify_evidence.py -text
-hil/refactor_20261027/verify_layout.py -text
-# The dated validator's EOF padding is part of its recorded digest.
-hil/refactor_20261027/verify_results.py -text whitespace=-blank-at-eof
-
-# Keep published Markdown consistent across Windows and Unix checkouts.
+*.c text eol=lf
+*.h text eol=lf
+*.inc text eol=lf
+*.py text eol=lf
 *.md text eol=lf
-
-# AI documentation inputs and validators use stable LF across checkouts.
-docs/ai/*.json text eol=lf
-docs/ai/examples/*.h text eol=lf
-docs/ai/examples/*.c text eol=lf
-hil/ai_docs/*.py text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.png binary

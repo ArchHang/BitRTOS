@@ -77,7 +77,6 @@ rtos_event_bits_t rtos_event_set(rtos_event_t *event, rtos_event_bits_t bits)
     }
     RTOS_ASSERT_ISR_OK(); /* [guard G-3] 违约优先级中断调用时立即捕获 */
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(event, 5U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -129,7 +128,6 @@ rtos_event_bits_t rtos_event_clear(rtos_event_t *event, rtos_event_bits_t bits)
         return 0U;
     }
     RTOS_ASSERT_ISR_OK();
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(event, 6U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -159,7 +157,6 @@ rtos_event_bits_t rtos_event_wait(rtos_event_t *event, rtos_event_bits_t wait_bi
         return 0U;
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(event, 7U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -217,9 +214,7 @@ rtos_event_bits_t rtos_event_wait(rtos_event_t *event, rtos_event_bits_t wait_bi
      *   1. 去 read-modify-write **上一次那个信号量**的 wait_bitmap
      *      (该对象可能已 deinit/存储已释放 → 对任意内存的读改写);
      *   2. 并被错误地"尾插回原位序", 而不是按优先级插入事件等待链。
-     * 真机实测(D4 场景): queue_bitmap 非 NULL、旧信号量位图被写入 bit11。
-     * 对照实现: rtos_internal_block_current_on 与 rtos_task_notify_wait
-     * 都已显式置 NULL, 此处属于遗漏。 */
+     * 与其他阻塞路径一致，复用等待节点时先清空旧位图引用。 */
     cur->wait_node.queue_bitmap = NULL;
     cur->wait_node.queued_priority = cur->priority;
     cur->wait_node.on_timeout = event_capture_timeout;

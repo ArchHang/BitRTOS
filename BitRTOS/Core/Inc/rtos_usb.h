@@ -429,7 +429,7 @@ void rtos_usb_msc_get_stats(uint8_t busid, uint32_t *reads, uint32_t *writes);
  * 报告格式(见 USB/rtos_usb_device.c 的 s_hid_report_descriptor):
  *   Input 报告(设备→主机)  64 字节
  *   Output 报告(主机→设备) 64 字节
- * 主机侧可用 hidapi / libusb 或 CherryUSB 的 test_hid_inout.py 收发测试。
+ * 主机侧可用 hidapi 或 libusb 收发报告。
  *
  * 端点: IN=0x85(中断), OUT=0x01(中断)。
  */

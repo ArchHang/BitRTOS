@@ -7,7 +7,7 @@
 - `application`、`public` 是应用入口或应用工具，仍受每个符号的上下文限制。
 - `weak_hook`、`driver-callback` 按协议由应用或平台实现，回调执行上下文见契约。
 - `osal-adapter`、`third-party-bridge` 用于组件适配。
-- 其余分类包含内核协作、处理器端口、观测、配置或测试入口。其契约说明允许的调用角色。
+- 其他分类包括内核协作、处理器端口、观测和配置。其契约说明了允许的调用角色。
 
 公共类型和对象式配置常量见 [rtos_types.h](../../BitRTOS/Core/Inc/rtos_types.h)、[rtos_config.h](../../BitRTOS/Core/Inc/rtos_config.h) 及 [usb_config.h](../../BitRTOS/Core/Inc/usb_config.h)。表中 CherryUSB 项目限于与此 RTOS 对接的接口。
 
@@ -76,7 +76,6 @@
 
 | 符号 | 分类 |
 |---|---|
-| [`RTOS_PORT_CRITICAL_TEST_HOOK`](../ai/contracts_kernel.md#api-RTOS_PORT_CRITICAL_TEST_HOOK) | `macro` |
 | [`RTOS_PORT_DISABLE_INTERRUPTS`](../ai/contracts_kernel.md#api-RTOS_PORT_DISABLE_INTERRUPTS) | `macro` |
 | [`RTOS_PORT_ENABLE_INTERRUPTS`](../ai/contracts_kernel.md#api-RTOS_PORT_ENABLE_INTERRUPTS) | `macro` |
 | [`RTOS_PORT_ENTER_CRITICAL`](../ai/contracts_kernel.md#api-RTOS_PORT_ENTER_CRITICAL) | `macro` |
@@ -88,7 +87,6 @@
 | [`rtos_port_context_switch`](../ai/contracts_kernel.md#api-rtos_port_context_switch) | `port_internal` |
 | [`rtos_port_crit_nest`](../ai/contracts_kernel.md#api-rtos_port_crit_nest) | `variable` |
 | [`rtos_port_critical_nesting_error`](../ai/contracts_kernel.md#api-rtos_port_critical_nesting_error) | `internal_export` |
-| [`rtos_port_critical_test_hook`](../ai/contracts_kernel.md#api-rtos_port_critical_test_hook) | `hil_only` |
 | [`rtos_port_disable_interrupts`](../ai/contracts_kernel.md#api-rtos_port_disable_interrupts) | `port_lowlevel` |
 | [`rtos_port_enable_interrupts`](../ai/contracts_kernel.md#api-rtos_port_enable_interrupts) | `port_lowlevel` |
 | [`rtos_port_enter_critical`](../ai/contracts_kernel.md#api-rtos_port_enter_critical) | `inline_port` |

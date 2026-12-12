@@ -2,7 +2,7 @@
 
 适用范围为 Arm GNU GCC、小端、单核、特权线程和内核时钟驱动的 SysTick。
 同一颗 MCU 可以按是否启用硬件浮点选择端口。下表的型号用于选型，具体器件的
-Flash、SRAM、时钟与外设由工程提供。验证口径和限制见 [移植验证](../../hil/README.md#port-checks)。
+Flash、SRAM、时钟与外设由工程提供。接入前请核对下方的 BSP 清单。
 
 ## 只选一个入口
 
@@ -30,8 +30,7 @@ Armv7E-M 宏区分 M4 和 M7，也无法识别实际焊接的芯片。
 ### 接法一 · 保留目录
 
 1. 保留 `GCC/common` 的三个实现片段，只把所选子目录的 `port.c` 添加到工程。
-   在这个仓库的 CubeIDE 工程中，Debug 和 Release 均已排除其他候选目录。
-   更换入口时同步修改两套排除项，或者把新入口复制到原入口所在的同级结构。
+   使用 CubeIDE 时，在每个构建配置中排除其他端口，切换入口时同步更新所有配置。
 2. 编译 `BitRTOS/Core/Src`、`IPC`、`Memory`、`Services`。应用包含 `BitRTOS/Core/Inc`，
    内核和端口还需 `BitRTOS/Core/Private`。未接入 USB 时统一设 `RTOS_CONFIG_USE_USB=0`。
 3. 设置目标编译参数和宏后完整重编。不要递归收集所有 `port.c` 或混用上一个目标的对象文件。
@@ -42,7 +41,7 @@ Armv7E-M 宏区分 M4 和 M7，也无法识别实际焊接的芯片。
 可以把它复制到不保留 `GCC/common` 的 SDK 工程。导出器不覆盖已有文件。
 
 ```powershell
-python -B BitRTOS/Port/export_port.py ARM_CM3 --out-dir hil/logs/export_m3
+python -B BitRTOS/Port/export_port.py ARM_CM3 --out-dir build/arm_cm3
 ```
 
 导出结果只依赖同版本 RTOS 的公共头和私有头。换代内核时重新导出。

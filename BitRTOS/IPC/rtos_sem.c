@@ -19,8 +19,6 @@
 #include "rtos_task.h" /* rtos_tcb_t 完整定义(访问 current_tcb->wait_result) */
 #include <string.h>
 
-
-
 rtos_status_t rtos_sem_init(rtos_sem_t *sem, uint32_t init_cnt, uint32_t max_cnt)
 {
     if ((sem == NULL) || (max_cnt == 0U) || (init_cnt > max_cnt)) {
@@ -61,7 +59,6 @@ static inline __attribute__((always_inline)) rtos_status_t sem_take(
         return RTOS_ERR_ISR; /* 中断中不允许阻塞 */
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(sem, 2U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */
@@ -156,7 +153,6 @@ rtos_status_t rtos_sem_give(rtos_sem_t *sem)
         return RTOS_ERR_PARAM;
     }
 
-    RTOS_INTERNAL_OBJECT_ACCESS_HOOK(sem, 1U);
     RTOS_PORT_ENTER_CRITICAL();
     /* An allowed ISR may deinitialize the still-live storage after the fast
      * precheck. Revalidate with exclusion before any state access or wait. */

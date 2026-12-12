@@ -12,7 +12,7 @@
 | 按公共头文件查 API 的原型、参数、返回值和源码 | [API 参考](api-reference.md) |
 | 编写任务和 ISR、管理关闭顺序、诊断静默错误 | [编码、审查与排障](engineering.md) |
 | 核对调度数据结构、等待链不变式、上下文切换和内存算法 | [内部架构设计](../rtos_design.md) |
-| 让代码助手查找精确符号和独立编译示例 | [AI 开发指南](../ai/README.md)、[API 索引 JSON](../ai/api_index.json)、[例程源码](../ai/examples/README.md) |
+| 让代码助手查找精确符号和独立编译示例 | [AI 开发指南](../ai/README.md)、[API 索引 JSON](../ai/api_index.json)、[例程源码](../../examples/README.md) |
 
 ## 工程中的层次
 

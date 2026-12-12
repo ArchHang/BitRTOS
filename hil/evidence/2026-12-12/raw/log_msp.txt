@@ -1,9 +1,0 @@
-System init done
-MSP|BEGIN|rounds=32
-MSP|ENTRY|svc=0x2001FF98|one_pendsv=0x2001FF98
-MSP|svc_alignment|PASS
-MSP|pendsv_probe_balance|PASS
-MSP|SAMPLE|initial=0x2001FF98|final=0x2001FF98|ticks=32
-MSP|pendsv_balance|PASS
-MSP|tick_progress|PASS
-MSP|DONE
