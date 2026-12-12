@@ -1,6 +1,6 @@
-# AI 辅助开发使用指南
+# BitRTOS AI 辅助开发使用指南
 
-本资料描述当前 RTOS 的公共接口及调用约束，供工程师和 AI 检索、编码、审查及
+本资料描述 BitRTOS 的公共接口及调用约束，供工程师和 AI 检索、编码、审查及
 定位问题。索引的 `baseline` 记录首次逐项核对的提交；此后随源码维护受影响的契约。
 实板验证基准为 F446、Cortex-M4F、单核、GCC hard-float。STM32H743 路径使用实际
 CMSIS 头进行 C 单元交叉编译和部分链接。两类证据的适用范围见[验证方法](../../hil/ai_docs/README.md)。
@@ -9,22 +9,23 @@ CMSIS 头进行 C 单元交叉编译和部分链接。两类证据的适用范�
 
 | 当前任务 | 阅读入口 |
 |---|---|
-| 第一次进入工程 | [根入口](../../AGENTS.md)、[源码地图](../../RTOS/README.md)、[贡献约定](../../CONTRIBUTING.md) |
+| 第一次进入工程 | [根入口](../../AGENTS.md)、[源码地图](../../BitRTOS/README.md)、[贡献约定](../../CONTRIBUTING.md) |
 | 按函数名查询 | [api_index.json](api_index.json)：精确符号名、声明头、实现、分类和契约锚点 |
 | 初始化、任务、通知、调度与移植 | [内核与任务契约](contracts_kernel.md) |
 | 信号量、互斥锁、队列、事件、堆及固定块池 | [IPC 与内存契约](contracts_ipc_memory.md) |
-| 软件定时器、性能与 USB | [服务及 USB 契约](contracts_services_usb.md) |
+| 软件定时器、性能、业务进度看门狗与 USB | [服务及 USB 契约](contracts_services_usb.md) |
+| 检查应用直接调用中的常见错误 | [静态检查说明](../../hil/ai_docs/README.md)及 [检查工具](../../hil/ai_docs/check_rtos_usage.py) |
 | 崩溃、无进展、结果错误或编译问题 | [开发手册的编码与排障](../developer/engineering.md) |
 | 查可编译调用方式 | [独立示例](examples/README.md)、[编译及资料检查](../../hil/ai_docs/README.md) |
 | 理解算法与不变式 | [内部架构设计](../rtos_design.md) |
-| 查执行过什么 | [本次交付报告](../logs/2026-11-11.md#delivery-report)、[F446 实板回归](../logs/2026-11-11.md#hotpath-detail)、[验证方法](../../hil/ai_docs/README.md) |
+| 查执行过什么 | [BitRTOS 交付报告](../logs/2026-12-12.md#bitrtos-release)、[F446 回归与原始记录](../logs/2026-12-12.md#release-replay)、[验证方法](../../hil/ai_docs/README.md) |
 
 建议先按函数名查局部契约，再顺着源码链接核对调用路径；不要把整套历史报告当作单一
 版本说明。索引是检索及覆盖材料，不是可执行接口、固件符号数据库或自动正确性证明。
 
 ## 2. 完整性范围和事实层级
 
-主清单覆盖 `RTOS/Core/Inc/` 的全部自研公共头：函数声明、头内联函数、函数式宏、
+主清单覆盖 `BitRTOS/Core/Inc/` 的全部自研公共头：函数声明、头内联函数、函数式宏、
 相应的条件关闭形式及公开类型/配置的使用约束。声明在公共目录中的调度器内部原语、
 服务任务、异常入口和弱钩子也逐项分类，不能因为它有头文件声明就把它当作应用入口。
 CherryUSB 的 OSAL 桥接及驱动回调在服务契约附录单列，不与自研应用 API 混为一类。
@@ -87,12 +88,16 @@ queue按元素大小复制字节。传入结构体会复制结构体；元素为
 
 ## 5. 配置、构建和资料同步
 
+可先运行 `python -B hil/ai_docs/check_rtos_usage.py --json docs/ai/examples Core/Src/main.c`
+检查明显的调用上下文、阻塞和存储寿命风险。它按源文本识别局部模式，宏、指针别名、
+间接调用和跨函数协议仍需人工检查。使用方法与限制见[静态检查说明](../../hil/ai_docs/README.md)。
+
 配置宏能否通过命令行覆盖，取决于`rtos_config.h`中的`#ifndef`。板上回归使用显式
 构建参数，示例配置矩阵也可以使用独立头文件副本。模块“关闭”是否有完整存根，
 须查实际源分支与预处理输出。
 
-16 个自研 C 单元分布在 Core/Src、IPC、Memory、Services、USB、Port。F446 日常工程
-由 57 个对象构成，完整清单见 [objects.list.template](../../hil/templates/objects.list.template)。
+17 个自研 C 单元分布在 Core/Src、IPC、Memory、Services、USB、Port。F446 日常工程
+由 58 个对象构成，完整清单见 [objects.list.template](../../hil/templates/objects.list.template)。
 独立示例工具编译示例和支持实现并做可重定位链接，完整固件使用项目构建，板上结论查相应批次。
 
 修改头文件或行为后，重新生成索引、复核契约、编译示例、检查链接和原型覆盖；
