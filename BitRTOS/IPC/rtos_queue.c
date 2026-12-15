@@ -9,10 +9,10 @@
  *          (挂入 recv_wait_head)。
  *
  *          等待接收者直传，省去经过环形缓冲的第二次复制:
- *            - 接收者阻塞时，其接收缓冲指针存入 wait_node.transfer_buf。
+ *            - 接收者阻塞时，其接收缓冲指针存入 wait_node.payload.queue.buffer。
  *            - 发送者直接复制到接收缓冲，再唤醒接收者。
  *            - 阻塞发送者保存源指针；接收者腾出槽位时代其入队并唤醒它。
- *          单字节消息用字符读写，其他定长消息用 memcpy。
+ *          对齐消息优先使用定长复制，其他布局按字节长度复制。
  *
  *          支持插队发送(to_front=TRUE)，用于紧急消息(写入 head 前一格)。
  *          接收者阻塞时队列必为空, to_front 对该条消息的顺序没有影响,
@@ -80,19 +80,65 @@ static inline uint32_t queue_prev_index(uint32_t head, uint32_t capacity)
     return (head == 0U) ? (capacity - 1U) : (head - 1U);
 }
 
-/* Byte streams need only one load and store, including in debug builds. */
-#if defined(__GNUC__)
-__attribute__((always_inline))
-#endif
-static inline void queue_copy_item(void *destination, const void *source, uint32_t item_size)
+#if defined(__OPTIMIZE__)
+/**
+ * @brief 用固定长度 memcpy 搬运对齐消息，不以 uint32_t 指针访问任意用户类型。
+ * @note 不对齐或非整字长度走库函数，不能越过源缓冲末尾，也不假定端口允许非对齐访存。
+ */
+static void queue_copy_bytes(void *destination, const void *source, uint32_t item_size)
 {
     if (item_size == 1U) {
         *(unsigned char *)destination = *(const unsigned char *)source;
-    } else {
-        /* memcpy 返回原目的地址，调用方已经持有该地址。 */
+        return;
+    }
+
+    if ((((uintptr_t)destination | (uintptr_t)source | item_size) & 3U) != 0U) {
         (void)memcpy(destination, source, item_size);
+        return;
+    }
+
+    unsigned char *out = __builtin_assume_aligned(destination, 4U);
+    const unsigned char *in = __builtin_assume_aligned(source, 4U);
+
+    while (item_size >= 16U) {
+        (void)memcpy(out, in, 16U);
+        out += 16U;
+        in += 16U;
+        item_size -= 16U;
+    }
+
+    if ((item_size & 8U) != 0U) {
+        (void)memcpy(out, in, 8U);
+        out += 8U;
+        in += 8U;
+    }
+
+    if ((item_size & 4U) != 0U) {
+        (void)memcpy(out, in, 4U);
     }
 }
+
+/* 高频的单字消息直接复制。对齐检查同时适用于环形槽位和调用者的任意缓冲。 */
+static inline void queue_copy_item(void *destination, const void *source, uint32_t size)
+{
+    if (size == 4U && (((uintptr_t)destination | (uintptr_t)source) & 3U) == 0U) {
+        (void)memcpy(__builtin_assume_aligned(destination, 4U),
+                     __builtin_assume_aligned(source, 4U), 4U);
+        return;
+    }
+
+    queue_copy_bytes(destination, source, size);
+}
+#else
+/* 未打开编译优化时，分段循环的访存和调用开销会放大。交由库一次完成整条复制。 */
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void queue_copy_item(void *destination, const void *source, uint32_t size)
+{
+    (void)memcpy(destination, source, size);
+}
+#endif
 
 /**
  * @brief 把一条消息写入环形缓冲(队尾追加, 或按 to_front 插到队首)。
@@ -129,8 +175,7 @@ static void queue_storage_pop(rtos_queue_t *queue, void *item)
 static inline void queue_finish_wait(rtos_wait_node_t *node, rtos_status_t result)
 {
     rtos_tcb_t *const task = node->tcb;
-    node->transfer_buf = NULL;
-    node->list_head = NULL;
+    node->payload.queue.buffer = NULL;
     task->blocked_on = NULL;
     task->wait_result = result;
     rtos_sched_unblock(task);
@@ -142,13 +187,15 @@ static inline void queue_finish_wait(rtos_wait_node_t *node, rtos_status_t resul
 __attribute__((always_inline))
 #endif
 static inline rtos_wait_node_t *queue_take_waiter(rtos_wait_node_t **wait_head,
-                                                 const rtos_queue_t *queue)
+                                                 const rtos_queue_t *queue, uint8_t kind)
 {
     while (*wait_head != NULL) {
         rtos_wait_node_t *const node = *wait_head;
         const bool has_valid_transfer =
-            (node->transfer_buf != NULL) && (node->transfer_size == queue->item_size);
-        rtos_internal_wait_remove(wait_head, node);
+            node->kind == kind && (node->payload.queue.buffer != NULL) &&
+            (node->payload.queue.size == queue->item_size);
+
+        rtos_internal_wait_pop_head(wait_head, node);
         if (has_valid_transfer) {
             return node;
         }
@@ -163,13 +210,14 @@ static inline rtos_wait_node_t *queue_take_waiter(rtos_wait_node_t **wait_head,
  * @note  仅在临界区内调用。
  * @note  代办写入位置按发送者阻塞时记录的 to_front 意图: 若无条件写队尾,
  *        to_front 的紧急消息会被排到全部旧消息之后, 插队语义在阻塞路径丢失。
- *        发送者的 transfer_buf 置 NULL 表示"已代办, 无需重试"。
+ *        发送者的 payload.queue.buffer 置 NULL 表示"已代办, 无需重试"。
  */
 static void queue_wake_sender_on_free_slot(rtos_queue_t *queue)
 {
-    rtos_wait_node_t *const sender = queue_take_waiter(&queue->send_wait_head, queue);
+    rtos_wait_node_t *const sender =
+        queue_take_waiter(&queue->send_wait_head, queue, RTOS_WAIT_QUEUE_SEND);
     if (sender != NULL) {
-        queue_storage_push(queue, sender->transfer_buf, sender->to_front);
+        queue_storage_push(queue, sender->payload.queue.buffer, sender->flags);
         queue->count++;
         queue_finish_wait(sender, RTOS_OK);
     }
@@ -201,9 +249,10 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
     }
 
     /* 接收者仅在队列为空时等待，队首和队尾发送均可直接交付。 */
-    rtos_wait_node_t *const receiver = queue_take_waiter(&queue->recv_wait_head, queue);
+    rtos_wait_node_t *const receiver =
+        queue_take_waiter(&queue->recv_wait_head, queue, RTOS_WAIT_QUEUE_RECV);
     if (receiver != NULL) {
-        queue_copy_item(receiver->transfer_buf, item, queue->item_size);
+        queue_copy_item(receiver->payload.queue.buffer, item, queue->item_size);
         queue_finish_wait(receiver, RTOS_OK);
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_OK;
@@ -227,18 +276,16 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
         }
 
         rtos_tcb_t *const task = rtos_kernel.current_tcb;
-        task->wait_node.transfer_buf = (void *)item;
-        task->wait_node.transfer_size = queue->item_size;
-        task->wait_node.to_front = (uint8_t)to_front;
-        const rtos_status_t status =
-            rtos_internal_block_current_on((void *)queue, &queue->send_wait_head, timeout);
+        task->wait_node.payload.queue.buffer = (void *)item;
+        task->wait_node.payload.queue.size = queue->item_size;
+        task->wait_node.flags = (uint8_t)to_front;
+        rtos_internal_wait_begin(task, queue, &queue->send_wait_head, RTOS_WAIT_QUEUE_SEND);
+        rtos_sched_block(task, timeout);
+        rtos_sched_schedule();
         RTOS_PORT_EXIT_CRITICAL();
-        if (status != RTOS_OK) {
-            return status;
-        }
 
         const rtos_status_t result = task->wait_result;
-        if ((result != RTOS_OK) || (task->wait_node.transfer_buf == NULL)) {
+        if ((result != RTOS_OK) || (task->wait_node.payload.queue.buffer == NULL)) {
             return result;
         }
 
@@ -303,17 +350,15 @@ static rtos_status_t queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t tim
         }
 
         rtos_tcb_t *const task = rtos_kernel.current_tcb;
-        task->wait_node.transfer_buf = item;
-        task->wait_node.transfer_size = queue->item_size;
-        const rtos_status_t status =
-            rtos_internal_block_current_on((void *)queue, &queue->recv_wait_head, timeout);
+        task->wait_node.payload.queue.buffer = item;
+        task->wait_node.payload.queue.size = queue->item_size;
+        rtos_internal_wait_begin(task, queue, &queue->recv_wait_head, RTOS_WAIT_QUEUE_RECV);
+        rtos_sched_block(task, timeout);
+        rtos_sched_schedule();
         RTOS_PORT_EXIT_CRITICAL();
-        if (status != RTOS_OK) {
-            return status;
-        }
 
         const rtos_status_t result = task->wait_result;
-        if ((result != RTOS_OK) || (task->wait_node.transfer_buf == NULL)) {
+        if ((result != RTOS_OK) || (task->wait_node.payload.queue.buffer == NULL)) {
             return result;
         }
     }

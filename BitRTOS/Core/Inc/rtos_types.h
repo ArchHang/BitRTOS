@@ -117,38 +117,45 @@ typedef struct rtos_timer rtos_timer_t;
 
 /* ============================== 阻塞节点 ============================== */
 
+/** @brief 对象等待类别。NONE 表示没有活动等待。 */
+enum {
+    RTOS_WAIT_NONE = 0U,
+    RTOS_WAIT_SEM,
+    RTOS_WAIT_MUTEX,
+    RTOS_WAIT_QUEUE_SEND,
+    RTOS_WAIT_QUEUE_RECV,
+    RTOS_WAIT_EVENT,
+    RTOS_WAIT_NOTIFY,
+};
+
+/** @brief 同一任务同时只能发起一种等待，队列借用和事件快照共享存储。 */
+typedef union rtos_wait_payload {
+    struct {
+        void *buffer; /**< 阻塞期间借用的发送或接收缓冲。 */
+        uint32_t size; /**< 登记时的消息长度，直传前复核。 */
+    } queue;
+    struct {
+        uint32_t mask; /**< 等待位集合。 */
+        uint32_t snapshot; /**< 清位前或超时摘链前的完整事件值。 */
+    } event;
+} rtos_wait_payload_t;
+
 /**
- * @brief 阻塞等待节点。
- * @details 当任务在信号量/队列等对象上阻塞时，该节点被挂入对象的等待链表。
- *          节点内部携带 TCB 指针与唤醒原因，便于内核统一处理超时与解除阻塞。
- *          采用侵入式双向链表，避免动态分配。
- *
- *          零拷贝传递: 队列发送/接收阻塞时，transfer_buf 指向用户缓冲，
- *          唤醒对端时直接在两个缓冲间拷贝一次，跳过环形缓冲(对比传统实现
- *          节省一次 memcpy)。transfer_size 记录消息字节数(= item_size)。
- *
- *          超时清理: list_head 记录节点所在等待链表头的地址(由 block_current_on
- *          或 event_wait 设置; notify_wait 等无链表场景置 NULL)。process_delayed_tasks
- *          据此在超时时将节点从对象等待链表移除，避免悬空节点被后续 wake_highest/
- *          零拷贝直传误用(防止 use-after-free 与重复唤醒)。
+ * @brief TCB 内嵌的侵入式等待节点。真实截止时刻始终存放在 TCB 中。
+ * @note 仅在对应等待路径中访问 payload。事件快照保留到等待调用返回。
+ *       优先级范围为 0 至 31，重排时用旧快照维护同级 FIFO 与信号量位图。
  */
 typedef struct rtos_wait_node {
-    void (*on_timeout)(struct rtos_wait_node *node); /**< Capture result before leaving the object. */
     rtos_tcb_t *tcb; /**< 等待的任务。 */
-    rtos_tick_t wake_tick; /**< 超时唤醒时刻(0=永不超时)。 */
-    rtos_bool_t timed_out; /**< 唤醒原因: 是否因超时唤醒。 */
-    rtos_bool_t is_mutex_wait; /**< Set only while enrolled as a mutex waiter. */
-    uint8_t to_front; /**< 队列发送者阻塞期间保留插队意图。 */
-    void *wait_obj; /**< 所等待的对象指针(用于校验)。 */
-    struct rtos_wait_node *next; /**< 链表后继。 */
-    struct rtos_wait_node *prev; /**< 链表前驱。 */
-    void *transfer_buf; /**< 零拷贝缓冲: 发送方=待发消息; 接收方=接收缓冲。 */
-    uint32_t transfer_size; /**< 零拷贝字节数(队列场景= item_size)。 */
-    struct rtos_wait_node **list_head; /**< 所在等待链表头地址(超时清理用; NULL=不在链表)。 */
-    /** @brief 可选的等待优先级观测位图地址，NULL 表示无需维护。 */
-    volatile uint32_t *queue_bitmap;
-    /** @brief 节点当前所在位置对应的优先级。 */
-    rtos_prio_t queued_priority;
+    void *wait_obj; /**< 等待对象。 */
+    struct rtos_wait_node *next; /**< 同一对象上的后继。 */
+    struct rtos_wait_node *prev; /**< 同一对象上的前驱。 */
+    struct rtos_wait_node **list_head; /**< 所属等待链，通知等待不入链。 */
+    rtos_wait_payload_t payload; /**< 按类别解释的等待参数。 */
+    uint8_t queued_priority; /**< 入链或最近重排时的优先级。 */
+    uint8_t kind; /**< RTOS_WAIT_* 类别。 */
+    uint8_t flags; /**< 队首插入标志或压缩的事件等待模式。 */
+    rtos_bool_t timed_out; /**< 本轮是否因超时退出。 */
 } rtos_wait_node_t;
 
 #ifdef __cplusplus

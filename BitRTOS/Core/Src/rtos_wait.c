@@ -8,6 +8,9 @@
  */
 #include "rtos_internal.h"
 #include "rtos_task.h"
+#include "rtos_sem.h"
+
+#include <stdbool.h>
 
 /**
  * @brief 按优先级将等待节点插入链表(数值小在前)。
@@ -35,32 +38,12 @@ void rtos_internal_wait_insert_by_prio(rtos_wait_node_t **head, rtos_wait_node_t
     }
 }
 
-/**
- * @brief 从等待链表移除节点。
- */
-void rtos_internal_wait_remove(rtos_wait_node_t **head, rtos_wait_node_t *node)
-{
-    rtos_wait_node_t *next = node->next;
-    rtos_wait_node_t *prev = node->prev;
-
-    /* 合法非循环链的邻居不是 node，先快照可避免邻居写入后的重复 SRAM 读取。 */
-    if (prev != NULL) {
-        prev->next = next;
-    } else {
-        *head = next;
-    }
-    if (next != NULL) {
-        next->prev = prev;
-    }
-    node->next = NULL;
-    node->prev = NULL;
-}
-
 /** @brief 摘除有序等待链上的节点并维护可选的优先级位图。 */
 void rtos_internal_wait_remove_sync_bitmap(rtos_wait_node_t **head, rtos_wait_node_t *node)
 {
-    volatile uint32_t *const bitmap = node->queue_bitmap;
-    if (bitmap != NULL) {
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
+    if (node->kind == RTOS_WAIT_SEM) {
+        rtos_sem_t *const sem = node->wait_obj;
         const rtos_wait_node_t *const previous = node->prev;
         const rtos_wait_node_t *const next = node->next;
         const rtos_prio_t priority = node->queued_priority;
@@ -68,63 +51,12 @@ void rtos_internal_wait_remove_sync_bitmap(rtos_wait_node_t **head, rtos_wait_no
          * still describes the old position even after the task value changes. */
         if (((previous == NULL) || (previous->queued_priority != priority)) &&
             ((next == NULL) || (next->queued_priority != priority))) {
-            *bitmap &= ~(1UL << priority);
+            sem->wait_bitmap &= ~(1UL << priority);
         }
     }
+#endif
 
     rtos_internal_wait_remove(head, node);
-}
-
-/**
- * @brief 将当前任务挂入对象等待链表并阻塞。
- * @param obj     所等待对象指针。
- * @param head    对象等待链表头指针的地址。
- * @param timeout 超时 Tick 数；非阻塞语义由调用方在进入本函数前处理。
- * @return RTOS_OK 表示已登记阻塞；RTOS_ERR_SCHED 表示未修改等待状态。
- *
- * @details 调用前必须已进入临界区。函数会:
- *          1. 初始化当前任务的等待节点。
- *          2. 按优先级插入对象等待链表(高优先级在前，便于优先唤醒)。
- *          3. 调用 sched_block 设置阻塞/延时态。
- *          4. 选定候选任务并请求 PendSV。
- *          本函数仍在调用方临界区内返回。调用方退出最外层临界区后，
- *          PendSV 才能切出当前任务；任务恢复运行后再读取 wait_result。
- */
-rtos_status_t rtos_internal_block_current_on(void *obj, rtos_wait_node_t **head,
-                                             rtos_tick_t timeout)
-{
-    rtos_tcb_t *cur = rtos_kernel.current_tcb;
-    RTOS_ASSERT(cur != NULL);
-
-    /* [缺陷修复 SD-1] 调度器不在运行态(如被 rtos_sched_suspend 挂起)时禁止阻塞:
-     * 此时 tick 已停走, 阻塞下去既不会被唤醒也不会有超时 ⇒ 永久挂死。
-     * 必须在**任何状态修改之前**返回, 保证不留下半初始化的等待节点。 */
-    if (rtos_internal_block_permitted() != RTOS_OK) {
-        return RTOS_ERR_SCHED;
-    }
-
-    cur->blocked_on = obj;
-    cur->wait_node.tcb = cur;
-    cur->wait_node.on_timeout = NULL;
-    cur->wait_node.wait_obj = obj;
-    cur->wait_node.timed_out = RTOS_FALSE;
-    cur->wait_node.next = NULL;
-    cur->wait_node.prev = NULL;
-    /* 注意: transfer_buf 不在此清除 —— 队列零拷贝需在调用本函数前设置并保留。 */
-    cur->wait_node.list_head = head; /* 记录所在链表，供超时清理 */
-    cur->wait_node.queue_bitmap = NULL; /* 通用阻塞入口不维护观测位图。 */
-    cur->wait_node.queued_priority = cur->priority;
-    cur->wait_result = RTOS_OK;
-
-    /* 按优先级插入对象等待链表 */
-    rtos_internal_wait_insert_by_prio(head, &cur->wait_node);
-
-    /* 进入阻塞态(同时处理延时表) */
-    rtos_sched_block(cur, timeout);
-
-    /* 登记候选切换；PendSV 在调用方退出最外层临界区后执行。 */
-    rtos_sched_schedule();
-    return RTOS_OK;
 }
 
 /**
@@ -146,37 +78,13 @@ rtos_tcb_t *rtos_internal_wake_highest(rtos_wait_node_t **head)
     }
 
     /* 从等待链表移除(链首即最高优先级) */
-    rtos_internal_wait_remove(head, best);
+    rtos_internal_wait_pop_head(head, best);
 
     best->tcb->blocked_on = NULL;
     best->tcb->wait_result = RTOS_OK;
-    best->list_head = NULL; /* 标记已离开等待链表(防御性: 与 queue 零拷贝路径一致) */
 
     rtos_sched_unblock(best->tcb);
     return best->tcb;
-}
-
-/** @brief 唤醒有序等待链的首节点并同步更新信号量的观测位图。 */
-void rtos_internal_wake_head_with_bitmap(rtos_wait_node_t **head, rtos_wait_node_t *node,
-                                         volatile uint32_t *bitmap)
-{
-    rtos_wait_node_t *const next = node->next;
-    const rtos_prio_t priority = node->queued_priority;
-    if ((next == NULL) || (next->queued_priority != priority)) {
-        *bitmap &= ~(1UL << priority);
-    }
-    *head = next;
-    if (next != NULL) {
-        next->prev = NULL;
-    }
-    node->next = NULL;
-
-    rtos_tcb_t *const task = node->tcb;
-    task->blocked_on = NULL;
-    task->wait_result = RTOS_OK;
-    node->list_head = NULL;
-
-    rtos_sched_unblock(task);
 }
 
 /**
@@ -184,14 +92,21 @@ void rtos_internal_wake_head_with_bitmap(rtos_wait_node_t **head, rtos_wait_node
  */
 void rtos_internal_wake_all(rtos_wait_node_t **head, rtos_status_t reason)
 {
+    bool first = true;
+
     while (*head != NULL) {
-        rtos_wait_node_t *node = *head;
-        rtos_internal_wait_remove(head, node);
-        node->tcb->blocked_on = NULL;
-        node->tcb->wait_result = reason;
-        node->list_head = NULL;
-        node->is_mutex_wait = RTOS_FALSE;
-        rtos_sched_unblock(node->tcb);
+        rtos_wait_node_t *const node = *head;
+        rtos_tcb_t *const task = node->tcb;
+
+        rtos_internal_wait_pop_head(head, node);
+        task->blocked_on = NULL;
+        task->wait_result = reason;
+        if (first) {
+            rtos_sched_unblock(task);
+            first = false;
+        } else {
+            rtos_internal_unblock_follower(task);
+        }
     }
 }
 
@@ -212,9 +127,13 @@ void rtos_internal_requeue_wait_lists(rtos_tcb_t *tcb)
     }
 
     rtos_internal_wait_remove_sync_bitmap(head, node);
-    node->queued_priority = new_prio;
+    node->queued_priority = (uint8_t)new_prio;
     rtos_internal_wait_insert_by_prio(head, node);
-    if (node->queue_bitmap != NULL) {
-        *node->queue_bitmap |= (1UL << new_prio);
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
+    if (node->kind == RTOS_WAIT_SEM) {
+        rtos_sem_t *const sem = node->wait_obj;
+
+        sem->wait_bitmap |= 1UL << new_prio;
     }
+#endif
 }

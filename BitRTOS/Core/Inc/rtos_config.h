@@ -170,6 +170,14 @@
 
 /* ============================== 通信机制配置 ============================== */
 
+/** @brief 维护信号量等待优先级观测位图。唤醒始终取有序链首，不依赖此位图。 */
+#ifndef RTOS_CONFIG_SEM_WAIT_BITMAP
+#define RTOS_CONFIG_SEM_WAIT_BITMAP (1)
+#endif
+#if (RTOS_CONFIG_SEM_WAIT_BITMAP != 0) && (RTOS_CONFIG_SEM_WAIT_BITMAP != 1)
+#error "RTOS_CONFIG_SEM_WAIT_BITMAP must be 0 or 1"
+#endif
+
 /** @brief 兼容旧配置。用户提供信号量存储，内核不据此限额。 */
 #define RTOS_CONFIG_MAX_SEMAPHORES (8U)
 

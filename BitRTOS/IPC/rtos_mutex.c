@@ -10,7 +10,7 @@
  *          优先级继承原理:
  *            当高优先级任务 H 等待低优先级任务 L 持有的锁时，临时将 L 的
  *            优先级提升到 H 的级别，使 L 能尽快运行并释放锁，避免中间优先级
- *            任务 M 抢占 L 导致 H 长时间阻塞。L 释放锁后恢复原优先级。
+ *            任务 M 抢占 L 导致 H 长时间阻塞。L 释放锁后依据剩余捐赠恢复优先级。
  *
  *          不可在中断中使用(中断没有"拥有者"语义)。
  */
@@ -18,6 +18,7 @@
 #include "rtos_internal.h"
 #include "rtos_sched.h"
 #include "rtos_task.h" /* rtos_tcb_t 完整定义(访问 owner->priority/state) */
+#include <stdbool.h>
 #include <string.h>
 
 /* ============================== 互斥锁注册表 ============================== */
@@ -57,12 +58,14 @@ static void mutex_set_owner_priority(rtos_tcb_t *owner, rtos_prio_t new_prio)
     rtos_internal_requeue_wait_lists(owner);
 }
 
-/* One owner per registered mutex, plus the task that just released its last
- * mutex. Scratch values start at base priorities so a dependency cycle cannot
- * retain an obsolete donation after the external high-priority waiter leaves. */
+/* 每个任务最多等待一把锁，图中每个持有者最多只有一个捐赠去向。
+ * 留出刚刚释放最后一把锁的任务，撤销时仍从其基础优先级算起。 */
+_Static_assert(RTOS_CONFIG_MAX_MUTEXES < UINT8_MAX, "Mutex graph capacity must fit in a byte");
+
 typedef struct mutex_priority_graph {
     rtos_tcb_t *owners[RTOS_CONFIG_MAX_MUTEXES + 1U];
-    rtos_prio_t effective[RTOS_CONFIG_MAX_MUTEXES + 1U];
+    uint8_t effective[RTOS_CONFIG_MAX_MUTEXES + 1U];
+    uint8_t recipient[RTOS_CONFIG_MAX_MUTEXES + 1U];
     uint32_t count;
 } mutex_priority_graph_t;
 
@@ -84,59 +87,83 @@ static void mutex_graph_add_owner(mutex_priority_graph_t *graph, rtos_tcb_t *own
     }
     RTOS_ASSERT(graph->count < RTOS_CONFIG_MAX_MUTEXES + 1U);
     graph->owners[graph->count] = owner;
-    graph->effective[graph->count] = owner->base_priority;
+    graph->effective[graph->count] = (uint8_t)owner->base_priority;
+    /* 无后继时指向自身。严格小于的传播条件对自身恒假，索引始终有效。 */
+    graph->recipient[graph->count] = (uint8_t)graph->count;
     graph->count++;
 }
 
-static rtos_bool_t mutex_graph_relax(mutex_priority_graph_t *graph)
+/**
+ * @brief 每次求解只遍历一次实际等待链，外部捐赠直接作为初值。
+ * @note 必须先完整登记持有者。持有者作为捐赠者时只记录边，不能带入旧有效优先级。
+ */
+static void mutex_graph_collect(mutex_priority_graph_t *graph)
 {
-    rtos_bool_t changed = RTOS_FALSE;
+    for (uint32_t index = 0U; index < s_mutex_count; ++index) {
+        rtos_mutex_t *const mutex = s_mutex_registry[index];
 
-    for (uint32_t index = 0U; index < s_mutex_count; index++) {
-        rtos_mutex_t *mutex = s_mutex_registry[index];
-        uint32_t owner = mutex_graph_index(graph, mutex->owner);
+        if (mutex->wait_head == NULL) {
+            continue;
+        }
+
+        const uint32_t owner = mutex_graph_index(graph, mutex->owner);
+
         if (owner == graph->count) {
             continue;
         }
+
         for (rtos_wait_node_t *node = mutex->wait_head; node != NULL; node = node->next) {
-            RTOS_ASSERT((node->tcb != NULL) && (node->wait_obj == (void *)mutex)
-                && (node->list_head == &mutex->wait_head));
-            if ((node->tcb == NULL) || (node->wait_obj != (void *)mutex)
-                || (node->list_head != &mutex->wait_head)) {
+            const bool valid = node->tcb != NULL && node->wait_obj == mutex &&
+                               node->kind == RTOS_WAIT_MUTEX &&
+                               node->list_head == &mutex->wait_head;
+
+            RTOS_ASSERT(valid);
+            if (!valid) {
                 break;
             }
-            uint32_t donor = mutex_graph_index(graph, node->tcb);
-            rtos_prio_t priority = donor < graph->count
-                ? graph->effective[donor] : node->tcb->priority;
-            if (priority < graph->effective[owner]) {
-                graph->effective[owner] = priority;
-                changed = RTOS_TRUE;
+
+            const uint32_t donor = mutex_graph_index(graph, node->tcb);
+
+            if (donor < graph->count) {
+                graph->recipient[donor] = (uint8_t)owner;
+            } else if (node->tcb->priority < graph->effective[owner]) {
+                graph->effective[owner] = (uint8_t)node->tcb->priority;
             }
         }
     }
-    return changed;
 }
 
-/** @brief Recompute transitive donations without recursion or temporary drops.
- *  @param detached_owner Task that may just have lost its final owned mutex.
- *  @note Caller holds the kernel critical section. Each pass propagates at
- *        least one dependency edge; at most count passes cover every simple
- *        owner path, including paths into cycles. This does not resolve a
- *        deadlock: applications still need lock ordering or finite timeouts. */
+/** @brief 从基础优先级重新传播。最长简单路径为持有者数减一，环内不会保留旧捐赠。 */
 static void mutex_refresh_priority_graph(rtos_tcb_t *detached_owner)
 {
-    mutex_priority_graph_t graph = {0};
+    mutex_priority_graph_t graph;
     rtos_bool_t changed = RTOS_FALSE;
 
-    for (uint32_t index = 0U; index < s_mutex_count; index++) {
+    graph.count = 0U;
+    for (uint32_t index = 0U; index < s_mutex_count; ++index) {
         mutex_graph_add_owner(&graph, s_mutex_registry[index]->owner);
     }
+
     mutex_graph_add_owner(&graph, detached_owner);
-    for (uint32_t pass = 0U; pass < graph.count; pass++) {
-        if (mutex_graph_relax(&graph) == RTOS_FALSE) {
+    mutex_graph_collect(&graph);
+    for (uint32_t pass = 1U; pass < graph.count; ++pass) {
+        bool updated = false;
+
+        for (uint32_t i = 0U; i < graph.count; ++i) {
+            const uint32_t owner = graph.recipient[i];
+
+            if (graph.effective[i] < graph.effective[owner]) {
+                graph.effective[owner] = graph.effective[i];
+                updated = true;
+            }
+        }
+
+        if (!updated) {
             break;
         }
     }
+
+    /* 按原有登记顺序发布最终值，避免中间提降改变同级队列顺序。 */
     for (uint32_t index = 0U; index < graph.count; index++) {
         if (graph.owners[index]->priority != graph.effective[index]) {
             mutex_set_owner_priority(graph.owners[index], graph.effective[index]);
@@ -149,27 +176,29 @@ static void mutex_refresh_priority_graph(rtos_tcb_t *detached_owner)
 }
 
 /**
- * @brief 恢复持有者优先级(多锁安全的优先级继承逆操作)。
- * @param owner 曾被提升优先级的任务。
- *
- * @details [bug fix PI-1] 恢复到"全部持有锁的综合有效优先级", 而非无条件回
- *          base_priority。原实现 A(base5) 持 L1、L2, H1(1) 等 L1 → A 提到 1,
- *          give L1 后无条件恢复 base 5 —— 但 A 仍持 L2 且 H2(2) 在等, 应保持 2;
- *          且此后无任何事件再把 A 提回(提升只发生在新等待者进入 take 时)
- *          → 持续到 A 释放 L2 为止的确定性优先级反转。
- *          从基础优先级重新求解全部所有者的传递捐赠，覆盖等待链与循环依赖；
- *          从旧的有效优先级起算会使已撤销的捐赠滞留在循环中。
- *
- * @note  调用方必须在计算前先清除 owner 对"正在释放的锁"的所有权
- *       (mutex->owner = NULL), 否则会把该锁尚在链上的等待者也计入, 造成
- *       提升值泄漏(释放后再无人把它降回)。
+ * @brief 重新计算受影响的持有者，存在后继依赖时保留全图求解。
+ * @note 未等待互斥锁的持有者没有出边。其变化无法反馈到捐赠者，取所有剩余持锁
+ *       的等待链首与基础优先级的最小值即可。仍要重排它所在的非互斥等待链。
  */
 static void mutex_restore_priority(rtos_tcb_t *owner)
 {
     if (owner == NULL) {
         return;
     }
-    mutex_refresh_priority_graph(owner);
+
+    if (owner->wait_node.kind == RTOS_WAIT_MUTEX) {
+        mutex_refresh_priority_graph(owner);
+        return;
+    }
+
+    const rtos_prio_t priority = rtos_internal_mutex_compute_effective_priority(owner);
+
+    if (priority != owner->priority) {
+        mutex_set_owner_priority(owner, priority);
+        if (rtos_kernel.sched_state == RTOS_SCHED_RUNNING) {
+            rtos_sched_schedule();
+        }
+    }
 }
 
 /* 调用方持有临界区，唤醒的任务只能在交接状态发布后运行。 */
@@ -177,9 +206,6 @@ static void mutex_handoff(rtos_mutex_t *mutex)
 {
     mutex->owner = NULL;
     rtos_tcb_t *owner = rtos_internal_wake_highest(&mutex->wait_head);
-    if (owner != NULL) {
-        owner->wait_node.is_mutex_wait = RTOS_FALSE;
-    }
     mutex->owner = owner;
     mutex->recursion_count = (owner != NULL) ? 1U : 0U;
     mutex->is_handoff_pending = (owner != NULL) ? 1U : 0U;
@@ -276,7 +302,7 @@ rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout)
         return RTOS_ERR_TIMEOUT;
     }
 
-    /* [缺陷修复 SD-1] 挂起期间禁止阻塞: 必须在 mutex_try_inherit **之前**返回,
+    /* [缺陷修复 SD-1] 挂起期间禁止阻塞: 必须在登记等待和继承前返回,
      * 否则会白白提升持有者优先级(且此后无人把它恢复, 因为恢复发生在释放路径上,
      * 而释放者可能就是被永久阻塞的那个任务)。 */
     if (rtos_internal_block_permitted() != RTOS_OK) {
@@ -284,14 +310,21 @@ rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout)
         return RTOS_ERR_SCHED;
     }
 
-    /* Publish the new dependency before solving the donation graph. The
-     * helper may pend a switch, but this outer critical section still holds. */
-    if (rtos_internal_block_current_on((void *)mutex, &mutex->wait_head, timeout) != RTOS_OK) {
-        RTOS_PORT_EXIT_CRITICAL();
-        return RTOS_ERR_SCHED;
+    rtos_tcb_t *const owner = mutex->owner;
+
+    rtos_internal_wait_begin(cur, mutex, &mutex->wait_head, RTOS_WAIT_MUTEX);
+    rtos_sched_block(cur, timeout);
+    if (owner->wait_node.kind != RTOS_WAIT_MUTEX) {
+        /* 新增一条指向终点的边只可能提升该持有者。 */
+        if (cur->priority < owner->priority) {
+            mutex_set_owner_priority(owner, cur->priority);
+        }
+
+        rtos_sched_schedule();
+    } else {
+        rtos_sched_schedule();
+        mutex_refresh_priority_graph(NULL);
     }
-    cur->wait_node.is_mutex_wait = RTOS_TRUE;
-    mutex_refresh_priority_graph(NULL);
     RTOS_PORT_EXIT_CRITICAL();
 
     /* deinit 与交接确认使用同一临界区。失败路径只访问当前任务，
@@ -353,9 +386,9 @@ rtos_status_t rtos_mutex_give(rtos_mutex_t *mutex)
         return RTOS_OK;
     }
 
-    /* 在同一临界区内完成移交，再求解包含新所有者与旧所有者的捐赠图。
+    /* 链首接手后，剩余等待者的优先级都不高于新持锁者。
      * wake 只挂起 PendSV，任务不能在所有权和有效优先级更新前运行。
-     * 全图刷新会重新选择 next，避免使用 wake 时的临时调度结果。 */
+     * 按其余持锁情况恢复旧持锁者，优先级变化时重新选择候选。 */
     mutex_handoff(mutex);
     mutex_restore_priority(cur);
 
@@ -396,32 +429,17 @@ rtos_status_t rtos_mutex_deinit(rtos_mutex_t *mutex)
 
 /* ============================== 内部接口(任务删除/等待者离开时调用) ============================== */
 
-/**
- * @brief 重新评估互斥锁持有者的继承优先级。
- * @details 当某个等待者因超时/删除/挂起离开等待链表后调用。
- *          从全部持有锁和等待依赖重新求解有效优先级，传播提升与撤销。
- * @note  本锁的所有权仍在(owner 未摘除), 其剩余等待者正确计入。
- */
-static void mutex_recompute_inheritance(rtos_mutex_t *mutex)
-{
-    rtos_tcb_t *owner = mutex->owner;
-    if (owner == NULL) {
-        return;
-    }
-    mutex_refresh_priority_graph(owner);
-}
-
 void rtos_internal_mutex_waiter_left(rtos_tcb_t *waiter)
 {
     rtos_wait_node_t *const node = &waiter->wait_node;
     rtos_mutex_t *const mutex = (rtos_mutex_t *)node->wait_obj;
-    RTOS_ASSERT((node->is_mutex_wait != RTOS_FALSE) && (node->list_head == NULL) &&
+    RTOS_ASSERT((node->kind == RTOS_WAIT_MUTEX) && (node->list_head == NULL) &&
                 (mutex != NULL) && (waiter->blocked_on == (void *)mutex) &&
                 (mutex->is_initialized != 0U));
 
     /* Unlink, consume the tag and recompute under the same critical section. */
-    node->is_mutex_wait = RTOS_FALSE;
-    mutex_recompute_inheritance(mutex);
+    node->kind = RTOS_WAIT_NONE;
+    mutex_restore_priority(mutex->owner);
 }
 
 void rtos_internal_mutex_waiter_timed_out(rtos_tcb_t *waiter, const rtos_tcb_t *next)
@@ -430,14 +448,14 @@ void rtos_internal_mutex_waiter_timed_out(rtos_tcb_t *waiter, const rtos_tcb_t *
 
     /* 在同一受保护的 Tick 内，下一人必然接着摘链。非就绪且不等其他锁的
      * owner 是捐赠链终点，中间优先级既不向外传播，也不影响就绪环 FIFO。
-     * 最后一位始终按完整图重算，跨对象、锁链或可运行 owner 均保留逐次刷新。 */
+     * 最后一位始终恢复持锁者优先级，跨对象、锁链或可运行 owner 均保留逐次刷新。 */
     if (next != NULL && next->wake_tick == waiter->wake_tick &&
-        next->wait_node.is_mutex_wait != RTOS_FALSE && next->blocked_on == mutex) {
+        next->wait_node.kind == RTOS_WAIT_MUTEX && next->blocked_on == mutex) {
         const rtos_tcb_t *const owner = mutex->owner;
 
         if (owner != NULL && owner->state != RTOS_TASK_READY &&
-            owner->state != RTOS_TASK_RUNNING && owner->wait_node.is_mutex_wait == RTOS_FALSE) {
-            waiter->wait_node.is_mutex_wait = RTOS_FALSE;
+            owner->state != RTOS_TASK_RUNNING && owner->wait_node.kind != RTOS_WAIT_MUTEX) {
+            waiter->wait_node.kind = RTOS_WAIT_NONE;
             return;
         }
     }
@@ -458,7 +476,7 @@ void rtos_internal_mutex_release_all(rtos_tcb_t *owner)
             /* 先摘所有权再恢复(compute_effective 不计入本锁等待者, 见 restore 注释)。
              * 任务状态已置 DELETED, mutex_set_owner_priority 不会触碰就绪表
              * (was_ready 为 false), 等待链重挂因 blocked_on 已清空而空操作。 */
-            /* 移交所有权给最高优先级等待者，或释放锁；随后刷新捐赠图。
+            /* 移交所有权给最高优先级等待者，或释放锁；随后恢复旧持锁者的优先级。
              * 外层临界区保证全部锁清理完成前任务不会运行。 */
             mutex_handoff(mutex);
             mutex_restore_priority(owner);
@@ -514,11 +532,11 @@ void rtos_internal_mutex_waiter_requeued(rtos_tcb_t *waiter)
 {
     const rtos_wait_node_t *const node = &waiter->wait_node;
     rtos_mutex_t *const mutex = (rtos_mutex_t *)node->wait_obj;
-    RTOS_ASSERT((node->is_mutex_wait != RTOS_FALSE) && (mutex != NULL) &&
+    RTOS_ASSERT((node->kind == RTOS_WAIT_MUTEX) && (mutex != NULL) &&
                 (waiter->blocked_on == (void *)mutex) && (node->list_head == &mutex->wait_head) &&
                 (mutex->is_initialized != 0U) && (mutex->owner != waiter));
 
-    mutex_recompute_inheritance(mutex);
+    mutex_restore_priority(mutex->owner);
 }
 
 /**

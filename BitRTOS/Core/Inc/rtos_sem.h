@@ -27,8 +27,10 @@ struct rtos_sem {
     volatile uint32_t count; /**< 当前可用资源数。 */
     uint32_t max_count; /**< 最大计数上限。 */
     rtos_wait_node_t *wait_head; /**< 等待链头，指向最高优先级内最早登记的节点。 */
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
     /** @brief 等待者优先级的观测位图，位 p 表示存在优先级 p 的等待者。 */
     volatile uint32_t wait_bitmap;
+#endif
 };
 
 /**

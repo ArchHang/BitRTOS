@@ -32,6 +32,23 @@ rtos_status_t ai_example_notify_from_irq(uint32_t value);
  */
 rtos_status_t ai_example_request_exit(rtos_tcb_t *task);
 
+/** @brief 开启唯一采样中断前，在启动线程初始化一次 64 槽单生产者、单消费者环。
+ * @return 成功返回 RTOS_OK，重复初始化返回 RTOS_ERR_ALREADY。
+ */
+rtos_status_t ai_example_sample_init(void);
+/** @brief 仅由同一可调用内核的 IRQ 发布单个样本。禁止其他生产者。
+ * @param[in] sample 本次采样值。
+ * @return 成功返回 RTOS_OK，环满时返回 RTOS_ERR_OVERFLOW 且不覆盖旧值。
+ */
+rtos_status_t ai_example_sample_push_irq(uint32_t sample);
+/** @brief 仅由一个长期存活的任务调用。环空时等待，有数据时按 FIFO 读取一批。
+ * @param[out] output 至少能容纳 capacity 个 uint32_t 的缓冲。
+ * @param[in] capacity 输出容量，以样本数计。
+ * @param[out] received 成功时写入实际读取的数量，失败保持原值。
+ * @return 成功返回 RTOS_OK，其他情况返回参数、上下文或等待错误。
+ */
+rtos_status_t ai_example_sample_read(uint32_t *output, uint32_t capacity, uint32_t *received);
+
 /** @brief Initialize the private queue once, before publishing it to callers.
  * @return Actual queue initialization result.
  */
@@ -81,12 +98,15 @@ rtos_event_bits_t ai_example_set_event_from_irq(void);
  */
 rtos_event_bits_t ai_example_wait_event(void);
 
+#if RTOS_CONFIG_USE_HEAP
 /** @brief Allocate, use and return one heap buffer within this call.
  * @param bytes [in] Positive byte count, subject to available heap capacity.
  * @param last_byte [out] Valid output; unchanged on invalid input/allocation failure.
  * @return NULL/PARAM/NO_MEM or OK; caller owns no heap pointer on return.
  */
 rtos_status_t ai_example_heap_use(uint32_t bytes, uint32_t *last_byte);
+#endif
+
 /** @brief Initialize one persistent four-block memory pool once.
  * @return Actual pool initialization result.
  */

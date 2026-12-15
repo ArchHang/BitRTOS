@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "rtos_internal.h"
+#include "rtos_event.h"
 #include "rtos_perf.h"
 #include "rtos_task.h"
 #include "rtos_tick_internal.h"
@@ -341,28 +342,25 @@ static __attribute__((noinline)) void process_delayed_tasks(rtos_tcb_t *tcb, rto
 
         /* 对象等待超时: 从对象等待链表移除，防止悬空节点 */
         if (tcb->blocked_on != NULL) {
-            if (tcb->wait_node.on_timeout != NULL) {
-                tcb->wait_node.on_timeout(&tcb->wait_node);
+            if (tcb->wait_node.kind == RTOS_WAIT_EVENT) {
+                /* 摘链前保存快照，恢复后原对象可能已销毁或同址重建。 */
+                const rtos_event_t *const event = tcb->wait_node.wait_obj;
+
+                tcb->wait_node.payload.event.snapshot = event->bits;
             }
+
             tcb->wait_node.timed_out = RTOS_TRUE;
             tcb->wait_result = RTOS_ERR_TIMEOUT;
             if (tcb->wait_node.list_head != NULL) {
-                /* [缺陷修复 BM-1] 摘链时同步维护优先级位图。
-                 * 原实现只摘链、不清位, 使"位图 = 存在等待者的优先级集合"
-                 * 这一不变式在**每次超时**后都被破坏: 位图留有陈旧位, 而链上
-                 * 已无该优先级的等待者。
-                 * 后果: rtos_internal_wake_highest_bm 的 ctz 会取到一个空分组,
-                 * 只能靠其内部的"全链扫描兜底"保住正确性, 但每次 give 都退化
-                 * 为 O(n) 扫描, 且位图不再是可信的观测值。
-                 * 与 rtos_sem_deinit 等 deinit 路径里 `wait_bitmap = 0` 的
-                 * 处理保持同一口径。 */
+                /* 摘链前按旧优先级维护可选的信号量观测位图。 */
                 rtos_internal_wait_remove_sync_bitmap(tcb->wait_node.list_head, &tcb->wait_node);
                 tcb->wait_node.list_head = NULL;
             }
-            if (tcb->wait_node.is_mutex_wait != RTOS_FALSE) {
+            if (tcb->wait_node.kind == RTOS_WAIT_MUTEX) {
                 rtos_internal_mutex_waiter_timed_out(tcb, rtos_kernel.delay_head);
             }
 
+            tcb->wait_node.kind = RTOS_WAIT_NONE;
             /* [缺陷修复 BI-1] 清除 blocked_on。
              * 原实现只在唤醒路径清 blocked_on, 超时路径留着不管 —— 于是任务
              * 超时回到就绪态后仍带着"上次阻塞在哪个对象上"的陈旧指针。
@@ -530,7 +528,7 @@ void rtos_sched_block(rtos_tcb_t *tcb, rtos_tick_t ticks)
     }
 }
 
-void rtos_sched_unblock(rtos_tcb_t *tcb)
+static inline void sched_make_ready(rtos_tcb_t *tcb)
 {
     RTOS_ASSERT(tcb != NULL);
 
@@ -539,8 +537,18 @@ void rtos_sched_unblock(rtos_tcb_t *tcb)
         delay_list_remove(tcb);
     }
     tcb->state = RTOS_TASK_READY;
+    tcb->wait_node.kind = RTOS_WAIT_NONE;
     ready_list_push_tail(tcb);
+}
 
+void rtos_internal_unblock_follower(rtos_tcb_t *tcb)
+{
+    sched_make_ready(tcb);
+}
+
+void rtos_sched_unblock(rtos_tcb_t *tcb)
+{
+    sched_make_ready(tcb);
     if (rtos_kernel.sched_state != RTOS_SCHED_RUNNING) {
         return;
     }

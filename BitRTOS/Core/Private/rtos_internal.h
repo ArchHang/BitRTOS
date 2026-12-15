@@ -11,6 +11,7 @@
 
 #include "rtos_types.h"
 #include "rtos_sched.h"
+#include "rtos_task.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -112,34 +113,6 @@ void rtos_internal_sem_cancel_waiters(rtos_sem_t *sem);
 rtos_tcb_t *rtos_sched_commit_context_switch(void);
 
 /**
- * @brief 阻塞当前任务并挂入对象等待链表。
- * @param obj     所等待的对象指针(用于归属校验与互斥锁优先级继承)。
- * @param head    对象等待链表头的地址。
- * @param timeout 超时(Tick)。RTOS_WAIT_FOREVER=永久阻塞。
- * @return RTOS_OK 表示已登记阻塞并请求调度；RTOS_ERR_SCHED 表示调度器不在
- *         运行态，未修改等待状态，调用方应把错误码透传给上层。
- *
- * @details 调用流程(IPC 模块典型用法):
- *          1. 检查对象状态(如信号量计数);
- *          2. 若需等待, 调用本函数挂入等待链表;
- *          3. 返回 RTOS_OK 后退出最外层临界区，允许 PendSV 切出当前任务；
- *          4. 任务恢复运行后检查 wait_result，判断是对象唤醒还是超时。
- *
- * @note  本函数内部已包含"调度器运行态"守卫(见 rtos_internal_block_permitted),
- *        因此 **调用方不需要重复判断 `sched_state`**; 但**必须**检查返回值,
- *        返回 RTOS_ERR_SCHED 时不得把节点留在等待链上(本函数在返回前已不做任何
- *        链表操作, 调用方只需直接返回该错误码)。
- *
- * @note  timeout == 0 **不是**"立即返回": 任务仍会入链并阻塞到下一个 Tick。
- *        非阻塞语义必须由调用方在进入本函数前自行判断(timeout == RTOS_NO_WAIT
- *        时直接返回 RTOS_ERR_TIMEOUT), 四个 IPC 模块均如此处理。
- *
- * @note  调用前必须已进入临界区。
- */
-rtos_status_t rtos_internal_block_current_on(void *obj, rtos_wait_node_t **head,
-                                             rtos_tick_t timeout);
-
-/**
  * @brief Receive a message with an absolute deadline in the kernel tick domain.
  * @param[in] queue Initialized queue, used from Thread context.
  * @param[out] item Destination for one queue element.
@@ -166,29 +139,88 @@ rtos_tcb_t *rtos_internal_wake_highest(rtos_wait_node_t **head);
 void rtos_internal_wake_all(rtos_wait_node_t **head, rtos_status_t reason);
 
 /**
+ * @brief 同一次有序批量唤醒中，后续任务只出延时链并追加就绪，不重复选择候选。
+ * @note 持有同一临界区且首个命中者已完整 unblock。后续任务优先级不得高于首个。
+ */
+void rtos_internal_unblock_follower(rtos_tcb_t *tcb);
+
+/**
  * @brief 按优先级将等待节点插入链表(数值小在前)。
  */
 void rtos_internal_wait_insert_by_prio(rtos_wait_node_t **head, rtos_wait_node_t *node);
 
 /**
- * @brief 唤醒有序等待链的首节点并维护优先级观测位图。
- * @param head 等待链头指针的地址。
- * @param node 调用方在临界区中取得的非空首节点。
- * @param bitmap 存在等待者的优先级位图。
+ * @brief 在临界区内登记一次对象等待。调用方须先验证允许阻塞，随后阻塞并调度。
+ * @note 对象参数在发布前由相应模块写入。按类型区分，禁止跨类型读取旧数据。
  */
-void rtos_internal_wake_head_with_bitmap(rtos_wait_node_t **head, rtos_wait_node_t *node,
-                                         volatile uint32_t *bitmap);
+static inline void rtos_internal_wait_begin(rtos_tcb_t *task, void *object,
+                                            rtos_wait_node_t **head, uint8_t kind)
+{
+    rtos_wait_node_t *const node = &task->wait_node;
+
+    task->blocked_on = object;
+    task->wait_result = RTOS_OK;
+    node->tcb = task;
+    node->wait_obj = object;
+    node->list_head = head;
+    node->queued_priority = (uint8_t)task->priority;
+    node->kind = kind;
+    node->timed_out = RTOS_FALSE;
+    if (*head == NULL) {
+        node->next = NULL;
+        node->prev = NULL;
+        *head = node;
+    } else {
+        rtos_internal_wait_insert_by_prio(head, node);
+    }
+}
+
+/** @brief 从非空有序链取出首节点。链首无前驱，不必走任意节点摘链分支。 */
+static inline void rtos_internal_wait_pop_head(rtos_wait_node_t **head, rtos_wait_node_t *node)
+{
+    rtos_wait_node_t *const next = node->next;
+
+    *head = next;
+    if (next != NULL) {
+        next->prev = NULL;
+    }
+
+    node->next = NULL;
+    node->list_head = NULL;
+}
 
 /**
- * @brief 从等待链表移除节点。
+ * @brief 摘除已登记的节点，允许遍历方复用已取出的后继。
+ * @note 调用方持有临界区，并负责维护 list_head 和对象的可选观测状态。
+ *       即使关闭优化也避免在事件广播的循环中为每个匹配者额外调用一次函数。
  */
-void rtos_internal_wait_remove(rtos_wait_node_t **head, rtos_wait_node_t *node);
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline void rtos_internal_wait_remove(rtos_wait_node_t **head, rtos_wait_node_t *node)
+{
+    rtos_wait_node_t *const next = node->next;
+    rtos_wait_node_t *const prev = node->prev;
+
+    /* 合法非循环链的邻居不是 node，先快照可避免邻居写入后的重复 SRAM 读取。 */
+    if (prev != NULL) {
+        prev->next = next;
+    } else {
+        *head = next;
+    }
+    if (next != NULL) {
+        next->prev = prev;
+    }
+
+    node->next = NULL;
+    node->prev = NULL;
+}
 
 /**
  * @brief 从有序等待链表移除节点并同步维护可选的优先级位图。
  *
  * @details 同优先级的等待者在链上连续排列，只需检查摘除位置两侧。
- *          节点 queue_bitmap == NULL 时为纯摘链。
+ *          非信号量节点或关闭观测位图时只摘链。
  *
  * @param head [in,out] 等待链表头指针的地址。
  * @param node [in]     待移除节点。

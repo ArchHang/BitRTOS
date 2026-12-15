@@ -35,7 +35,9 @@ rtos_status_t rtos_sem_init(rtos_sem_t *sem, uint32_t init_cnt, uint32_t max_cnt
     sem->count = init_cnt;
     sem->max_count = max_cnt;
     sem->wait_head = NULL;
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
     sem->wait_bitmap = 0U;
+#endif
     sem->is_initialized = 1U;
     RTOS_PORT_EXIT_CRITICAL();
     return RTOS_OK;
@@ -92,28 +94,12 @@ static inline __attribute__((always_inline)) rtos_status_t sem_take(
         return RTOS_ERR_SCHED;
     }
 
-    /* 中断中不应走到这里(已拦截) */
-    /* 阻塞当前任务，挂入等待链表 */
-    /* 有序插入保证链首可直接交付；位图记录存在等待者的优先级。 */
-    rtos_tcb_t *cur = rtos_kernel.current_tcb;
-    cur->blocked_on = (void *)sem;
-    cur->wait_node.tcb = cur;
-    cur->wait_node.wait_obj = (void *)sem;
-    cur->wait_node.timed_out = RTOS_FALSE;
-    cur->wait_node.next = NULL;
-    cur->wait_node.prev = NULL;
-    cur->wait_node.list_head = &sem->wait_head;
-    cur->wait_node.queue_bitmap = &sem->wait_bitmap;
-    cur->wait_node.queued_priority = cur->priority;
-    cur->wait_node.on_timeout = NULL;
-    cur->wait_result = RTOS_OK;
+    rtos_tcb_t *const cur = rtos_kernel.current_tcb;
 
-    if (sem->wait_head == NULL) {
-        sem->wait_head = &cur->wait_node;
-    } else {
-        rtos_internal_wait_insert_by_prio(&sem->wait_head, &cur->wait_node);
-    }
-    sem->wait_bitmap |= (1UL << cur->priority);
+    rtos_internal_wait_begin(cur, sem, &sem->wait_head, RTOS_WAIT_SEM);
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
+    sem->wait_bitmap |= 1UL << cur->priority;
+#endif
 
     rtos_sched_block(cur, timeout);
     rtos_sched_schedule();
@@ -139,7 +125,9 @@ rtos_status_t rtos_internal_sem_take_guarded(rtos_sem_t *sem, rtos_tick_t timeou
 void rtos_internal_sem_cancel_waiters(rtos_sem_t *sem)
 {
     rtos_internal_wake_all(&sem->wait_head, RTOS_ERR_DELETED);
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
     sem->wait_bitmap = 0U;
+#endif
     sem->count = 0U;
 }
 
@@ -164,7 +152,19 @@ rtos_status_t rtos_sem_give(rtos_sem_t *sem)
     /* 优先唤醒等待者(若有) */
     rtos_wait_node_t *const waiter = sem->wait_head;
     if (waiter != NULL) {
-        rtos_internal_wake_head_with_bitmap(&sem->wait_head, waiter, &sem->wait_bitmap);
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
+        const rtos_wait_node_t *const next = waiter->next;
+
+        if (next == NULL || next->queued_priority != waiter->queued_priority) {
+            sem->wait_bitmap &= ~(1UL << waiter->queued_priority);
+        }
+#endif
+        rtos_tcb_t *const task = waiter->tcb;
+
+        rtos_internal_wait_pop_head(&sem->wait_head, waiter);
+        task->blocked_on = NULL;
+        task->wait_result = RTOS_OK;
+        rtos_sched_unblock(task);
         /* 被唤醒任务消耗这次 give，计数不变 */
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_OK;
@@ -198,7 +198,9 @@ rtos_status_t rtos_sem_deinit(rtos_sem_t *sem)
     RTOS_PORT_ENTER_CRITICAL();
     /* 唤醒所有等待者，告知对象已销毁 */
     rtos_internal_wake_all(&sem->wait_head, RTOS_ERR_DELETED);
+#if RTOS_CONFIG_SEM_WAIT_BITMAP
     sem->wait_bitmap = 0U;
+#endif
     sem->is_initialized = 0U;
     RTOS_PORT_EXIT_CRITICAL();
     return RTOS_OK;

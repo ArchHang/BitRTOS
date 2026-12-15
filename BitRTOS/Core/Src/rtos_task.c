@@ -536,9 +536,10 @@ rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
             rtos_internal_wait_remove_sync_bitmap(tcb->wait_node.list_head, &tcb->wait_node);
             tcb->wait_node.list_head = NULL;
         }
-        if (tcb->wait_node.is_mutex_wait != RTOS_FALSE) {
+        if (tcb->wait_node.kind == RTOS_WAIT_MUTEX) {
             rtos_internal_mutex_waiter_left(tcb);
         }
+        tcb->wait_node.kind = RTOS_WAIT_NONE;
         tcb->blocked_on = NULL;
     }
 
@@ -776,7 +777,7 @@ rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio)
 
     /* [缺陷修复 BM-3] 若该任务正阻塞在某把互斥锁上, 持有者的继承提升值必须
      * 跟着新优先级走 —— 否则持有者仍以旧优先级运行, 中优先级任务继续插队。 */
-    if (tcb->wait_node.is_mutex_wait != RTOS_FALSE) {
+    if (tcb->wait_node.kind == RTOS_WAIT_MUTEX) {
         rtos_internal_mutex_waiter_requeued(tcb);
     }
 
@@ -840,9 +841,10 @@ rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb)
             rtos_internal_wait_remove_sync_bitmap(tcb->wait_node.list_head, &tcb->wait_node);
             tcb->wait_node.list_head = NULL;
         }
-        if (tcb->wait_node.is_mutex_wait != RTOS_FALSE) {
+        if (tcb->wait_node.kind == RTOS_WAIT_MUTEX) {
             rtos_internal_mutex_waiter_left(tcb);
         }
+        tcb->wait_node.kind = RTOS_WAIT_NONE;
         tcb->wait_result = RTOS_ERR_DELETED; /* 等待被挂起中止, 恢复后返回失败 */
         tcb->blocked_on = NULL;
     }
@@ -968,13 +970,12 @@ rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value)
     cur->blocked_on = (void *)cur; /* 标记在等通知 */
     cur->wait_node.tcb = cur;
     cur->wait_node.wait_obj = (void *)cur;
-    cur->wait_node.on_timeout = NULL;
+    cur->wait_node.kind = RTOS_WAIT_NOTIFY;
     cur->wait_node.timed_out = RTOS_FALSE;
     cur->wait_node.next = NULL;
     cur->wait_node.prev = NULL;
     cur->wait_node.list_head = NULL; /* notify 不挂入对象等待链表，超时无需清理 */
-    cur->wait_node.queue_bitmap = NULL;
-    cur->wait_node.queued_priority = cur->priority;
+    cur->wait_node.queued_priority = (uint8_t)cur->priority;
     cur->wait_result = RTOS_OK;
     rtos_sched_block(cur, timeout);
     rtos_sched_schedule();
