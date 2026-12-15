@@ -35,6 +35,7 @@
 
 #include "rtos_config.h"
 
+#if RTOS_CONFIG_USE_HEAP
 #include <stdatomic.h>
 
 #include "rtos_port.h"
@@ -441,3 +442,4 @@ uint32_t rtos_heap_get_free_count(void)
 {
     return atomic_load_explicit(&s_free_count, memory_order_relaxed);
 }
+#endif /* RTOS_CONFIG_USE_HEAP */

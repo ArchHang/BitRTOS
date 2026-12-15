@@ -51,7 +51,7 @@ typedef struct timer_cmd {
 } timer_cmd_t;
 
 enum {
-    TIMER_COMMAND_QUEUE_CAPACITY = 16U,
+    TIMER_COMMAND_QUEUE_CAPACITY = RTOS_CONFIG_TIMER_QUEUE_LENGTH,
     TIMER_COMMAND_TIMEOUT_TICKS = 100U,
 };
 static timer_cmd_t s_cmd_storage[TIMER_COMMAND_QUEUE_CAPACITY];

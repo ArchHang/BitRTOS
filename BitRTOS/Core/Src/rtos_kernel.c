@@ -23,6 +23,7 @@ rtos_status_t rtos_init(void)
         return st;
     }
 
+#if RTOS_CONFIG_USE_HEAP
     /* 初始化动态堆(供 rtos_task_create 等使用)。
      * 必须在 sched_init 之前, 因为 sched_init 内部不依赖堆(idle 用静态分配),
      * 但后续用户代码会用到。 */
@@ -30,6 +31,7 @@ rtos_status_t rtos_init(void)
     if (st != RTOS_OK) {
         return st;
     }
+#endif
 
     /* 初始化调度器(含空闲任务) */
     st = rtos_sched_init();

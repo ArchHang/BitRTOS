@@ -76,8 +76,10 @@ struct rtos_tcb {
 
 /* ============================== API ============================== */
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
 /**
  * @brief 创建任务(动态分配 TCB 与栈)。
+ * @note 仅在 RTOS_CONFIG_USE_DYNAMIC_TASKS=1 时提供。
  * @details 默认创建方式: TCB 与栈均从 RTOS 堆分配, 删除任务时自动回收。
  *          适合大多数场景。
  *
@@ -98,6 +100,7 @@ struct rtos_tcb {
  */
 rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry,
                                void *arg, rtos_prio_t priority, const char *name);
+#endif
 
 /**
  * @brief 创建任务(静态分配栈与 TCB)。

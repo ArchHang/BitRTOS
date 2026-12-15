@@ -31,6 +31,7 @@
 /** @brief 栈溢出检测魔数。 */
 #define RTOS_STACK_MAGIC (0xDEADBEEFU)
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
 /* ============================== 延迟释放(自删除场景) ============================== */
 /* 当任务自删除且为动态分配时, TCB 与栈不可立即释放: PendSV 切换上下文时仍需
  * 写入 current_tcb->top_of_stack。先把 TCB 链入此表，待 PendSV 切出后，
@@ -40,9 +41,10 @@
  * 操作均在临界区内, 无需额外同步。 */
 static rtos_tcb_t *s_pending_free_list = NULL;
 static uint32_t s_pending_free_count;
+#endif
 
 enum {
-    TASK_REGISTRY_BUCKET_COUNT = 16U,
+    TASK_REGISTRY_BUCKET_COUNT = RTOS_CONFIG_TASK_REGISTRY_BUCKETS,
     /* 初始帧、FPU 异常现场及进入任务后的调用余量，单位为 32 位栈字。 */
     /* 保护区含向上对齐间隙，最多额外消耗 15 个字。 */
     TASK_MIN_STACK_WORDS = RTOS_CONFIG_MPU_STACK_GUARD ? 112U : 96U,
@@ -155,6 +157,7 @@ static void task_unregister(rtos_tcb_t *tcb)
     }
 }
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
 /**
  * @brief 将已移出调度链表的动态自删任务加入待释放链表。
  */
@@ -203,6 +206,8 @@ static void *task_allocate_storage(uint32_t size)
     }
     return storage;
 }
+
+#endif /* RTOS_CONFIG_USE_DYNAMIC_TASKS */
 
 /* ============================== 内部函数 ============================== */
 
@@ -303,6 +308,7 @@ static rtos_status_t construct_task(const task_create_config_t *config, rtos_tcb
     return RTOS_OK;
 }
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
 static rtos_status_t construct_dynamic_task(task_create_config_t *config, rtos_tcb_t **task_out)
 {
     config->tcb = task_allocate_storage((uint32_t)sizeof(rtos_tcb_t));
@@ -331,6 +337,8 @@ static rtos_status_t construct_dynamic_task(task_create_config_t *config, rtos_t
     return status;
 }
 
+#endif /* RTOS_CONFIG_USE_DYNAMIC_TASKS */
+
 /* 从第一笔分配或预留前保护创建者。栈填充和回收期间仍允许抢占。 */
 static rtos_status_t create_task(task_create_config_t *config, rtos_tcb_t **task_out)
 {
@@ -350,9 +358,13 @@ static rtos_status_t create_task(task_create_config_t *config, rtos_tcb_t **task
 
     RTOS_PORT_EXIT_CRITICAL();
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
     const rtos_status_t status = (config->is_static != RTOS_FALSE)
                                      ? construct_task(config, task_out)
                                      : construct_dynamic_task(config, task_out);
+#else
+    const rtos_status_t status = construct_task(config, task_out);
+#endif
 
     /* 成功时 publish_ready_task 已在同一临界区完成发布和解锁。 */
     if (status != RTOS_OK && creator != NULL) {
@@ -409,6 +421,7 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, 
     return create_task(&config, NULL);
 }
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
 rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry,
                               void *arg, rtos_prio_t priority, const char *name)
 {
@@ -444,6 +457,8 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_t
 
     return create_task(&config, tcb_out);
 }
+
+#endif /* RTOS_CONFIG_USE_DYNAMIC_TASKS */
 
 rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
 {
@@ -550,6 +565,7 @@ rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
     rtos_task_delete_hook(tcb);
 #endif
 
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
     /* 动态分配的内存回收策略:
      *   - 非自删除: TCB 不在运行位置, 可立即释放
      *   - 自删除: TCB 仍是 current_tcb, PendSV 切换时需写入 top_of_stack,
@@ -563,6 +579,7 @@ rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
             rtos_heap_free(tcb);
         }
     }
+#endif
 
     if (rtos_kernel.sched_state == RTOS_SCHED_RUNNING) {
         /* Re-select after invalidating an earlier pending choice. */
@@ -1087,10 +1104,12 @@ void rtos_idle_task(void *arg)
     uint32_t idle_count = 0U;
 
     for (;;) {
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS
         /* 回收已切出的动态自删任务。 */
         if (s_pending_free_list != NULL) {
             (void)process_pending_free();
         }
+#endif
 
 #if RTOS_CONFIG_GENERATE_RUN_TIME_STATS
         rtos_kernel.idle_run_count++;

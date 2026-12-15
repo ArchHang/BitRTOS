@@ -9,6 +9,7 @@
 static rtos_mempool_t sample_pool;
 static _Alignas(8) uint8_t pool_storage[4][64];
 
+#if RTOS_CONFIG_USE_HEAP
 rtos_status_t ai_example_heap_use(uint32_t bytes, uint32_t *last_byte)
 {
     if (last_byte == NULL) {
@@ -27,6 +28,7 @@ rtos_status_t ai_example_heap_use(uint32_t bytes, uint32_t *last_byte)
     *last_byte = value;
     return RTOS_OK;
 }
+#endif
 
 rtos_status_t ai_example_prepare_pool(void)
 {

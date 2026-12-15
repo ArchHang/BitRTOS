@@ -126,9 +126,46 @@
 #define RTOS_CONFIG_MAX_TASKS (16U)
 #endif
 
-/** @brief 通用堆静态缓冲区大小，单位为字节。 */
+/** @brief 启用 BitRTOS 通用堆。关闭时不保留堆缓冲，固定块池仍可独立使用。 */
+#ifndef RTOS_CONFIG_USE_HEAP
+#define RTOS_CONFIG_USE_HEAP (1)
+#endif
+#if (RTOS_CONFIG_USE_HEAP != 0) && (RTOS_CONFIG_USE_HEAP != 1)
+#error "RTOS_CONFIG_USE_HEAP must be 0 or 1"
+#endif
+
+/** @brief 允许动态创建任务。可单独关闭，仅为应用保留通用堆。 */
+#ifndef RTOS_CONFIG_USE_DYNAMIC_TASKS
+#define RTOS_CONFIG_USE_DYNAMIC_TASKS RTOS_CONFIG_USE_HEAP
+#endif
+#if (RTOS_CONFIG_USE_DYNAMIC_TASKS != 0) && (RTOS_CONFIG_USE_DYNAMIC_TASKS != 1)
+#error "RTOS_CONFIG_USE_DYNAMIC_TASKS must be 0 or 1"
+#endif
+#if RTOS_CONFIG_USE_DYNAMIC_TASKS && !RTOS_CONFIG_USE_HEAP
+#error "Dynamic tasks require RTOS_CONFIG_USE_HEAP=1"
+#endif
+
+/** @brief 通用堆静态缓冲区大小，单位为字节。无堆模式不接受非零预留。 */
 #ifndef RTOS_CONFIG_HEAP_SIZE
+#if RTOS_CONFIG_USE_HEAP
 #define RTOS_CONFIG_HEAP_SIZE ((RTOS_CONFIG_PROFILE == RTOS_PROFILE_SMALL ? 2U : 32U) * 1024U)
+#else
+#define RTOS_CONFIG_HEAP_SIZE (0U)
+#endif
+#endif
+#if !RTOS_CONFIG_USE_HEAP
+#if RTOS_CONFIG_HEAP_SIZE != 0
+#error "Remove RTOS_CONFIG_HEAP_SIZE or set it to zero when the heap is disabled"
+#endif
+#endif
+
+/** @brief 活跃任务哈希表桶数。必须为 2 的幂，缩小会增加碰撞，不限制任务数。 */
+#ifndef RTOS_CONFIG_TASK_REGISTRY_BUCKETS
+#define RTOS_CONFIG_TASK_REGISTRY_BUCKETS (16U)
+#endif
+#if (RTOS_CONFIG_TASK_REGISTRY_BUCKETS < 1) || \
+    ((RTOS_CONFIG_TASK_REGISTRY_BUCKETS & (RTOS_CONFIG_TASK_REGISTRY_BUCKETS - 1U)) != 0)
+#error "RTOS_CONFIG_TASK_REGISTRY_BUCKETS must be a positive power of two"
 #endif
 
 /* ============================== 通信机制配置 ============================== */
@@ -151,6 +188,14 @@
 #endif
 #if RTOS_CONFIG_USE_TIMERS && (RTOS_CONFIG_MAX_PRIORITIES < 2)
 #error "Timer and idle priorities require at least two levels"
+#endif
+
+/** @brief 服务命令队列容量，单位为条。缩小前须核对突发命令和屏障的返回值。 */
+#ifndef RTOS_CONFIG_TIMER_QUEUE_LENGTH
+#define RTOS_CONFIG_TIMER_QUEUE_LENGTH (16U)
+#endif
+#if RTOS_CONFIG_TIMER_QUEUE_LENGTH < 1
+#error "RTOS_CONFIG_TIMER_QUEUE_LENGTH must be positive"
 #endif
 
 /** @brief 软件定时器任务栈大小(字)。 */

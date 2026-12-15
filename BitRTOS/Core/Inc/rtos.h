@@ -59,7 +59,7 @@ extern "C" {
 const char *rtos_get_version(void);
 
 /**
- * @brief 内核初始化: 初始化调度器、内存池、各对象池。
+ * @brief 初始化调度器，以及配置启用的性能监视器、通用堆和定时器服务。
  * @return RTOS_OK 或错误码。
  * @note  必须在 rtos_sched_start() 之前调用，且只在系统启动时调用一次。
  */

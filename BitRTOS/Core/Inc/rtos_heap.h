@@ -2,7 +2,7 @@
  * @file    rtos_heap.h
  * @brief   动态堆内存分配器接口
  *
- * @details 提供线程安全的通用堆分配器, 用于动态创建任务 TCB 与栈
+ * @details 仅 RTOS_CONFIG_USE_HEAP=1 时提供。用于动态创建任务 TCB 与栈
  *          等场景。使用按地址 first-fit 和前向释放合并。
  *
  *          堆内存在 rtos_init() 阶段一次性初始化, 使用静态缓冲区
@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include "rtos_types.h"
 
+#if RTOS_CONFIG_USE_HEAP
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -94,4 +95,5 @@ uint32_t rtos_heap_get_free_count(void);
 }
 #endif
 
+#endif /* RTOS_CONFIG_USE_HEAP */
 #endif /* RTOS_HEAP_H_ */

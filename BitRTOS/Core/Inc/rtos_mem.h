@@ -4,7 +4,7 @@
  *
  * @details 固定块内存池(Fixed Block Pool)提供 O(1) 分配，无碎片。
  *          每个池内块大小固定，独立实现位于 Memory/rtos_mempool.c。
- *          变长动态堆使用独立的 rtos_heap.h 接口，不受静态分配开关禁用。
+ *          本模块不依赖通用堆，RTOS_CONFIG_USE_HEAP=0 时仍可使用。
  *          固定块池用于应用层需要动态分配等长结构的场景(如网络数据包)。
  */
 #ifndef RTOS_MEM_H_
