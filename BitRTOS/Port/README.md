@@ -4,7 +4,9 @@
 同一颗 MCU 可以按是否启用硬件浮点选择端口。下表的型号用于选型，具体器件的
 Flash、SRAM、时钟与外设由工程提供。接入前请核对下方的 BSP 清单。
 
-## 只选一个入口
+每个目录的 `port.c` 都包含该目标的启动、异常汇编、任务栈初始化与时钟处理，可直接复制到工程，无需代码生成工具。内核和端口使用同一版本的头文件。
+
+## 按内核和浮点选项选择一个端口
 
 | 处理器 | 入口 | `-mcpu` | 浮点选项 | 选型示例 |
 |---|---|---|---|---|
@@ -20,32 +22,19 @@ Flash、SRAM、时钟与外设由工程提供。接入前请核对下方的 BSP 
 | Cortex-M33F | [ARM_CM33F](GCC/ARM_CM33F/port.c) | `cortex-m33` | `fpv5-sp-d16` | [STM32U575](https://www.st.com/en/microcontrollers-microprocessors/stm32u575-585.html) 的单一非安全配置 |
 
 已有 F446 和 H743 工程可直接保留 [ARM_CM4F_CM7F](GCC/ARM_CM4F_CM7F/port.c)。
-它与独立浮点入口复用同一份实现。所有目标需要 `-mthumb`。
+该兼容端口也包含完整实现，适合已有工程。新工程优先选表中对应的型号。所有目标需要 `-mthumb`。
 上表 soft 表示 `-mfloat-abi=soft`，全工程包括库和中断函数都不能使用浮点指令。
 浮点入口按器件选择 `-mfpu=...`，同时用 `-mfloat-abi=hard` 或 `softfp`，
 BSP 应在第一条浮点指令前开放 CP10 和 CP11。`softfp` 也会产生硬件浮点指令。
 链接的库必须匹配调用约定。编译器可检查 ISA 和硬件浮点开关，无法凭相同的
 Armv7E-M 宏区分 M4 和 M7，也无法识别实际焊接的芯片。
 
-### 接法一 · 保留目录
+## 加入已有工程
 
-1. 保留 `GCC/common` 的三个实现片段，只把所选子目录的 `port.c` 添加到工程。
-   使用 CubeIDE 时，在每个构建配置中排除其他端口，切换入口时同步更新所有配置。
-2. 编译 `BitRTOS/Core/Src`、`IPC`、`Memory`、`Services`。应用包含 `BitRTOS/Core/Inc`，
-   内核和端口还需 `BitRTOS/Core/Private`。未接入 USB 时统一设 `RTOS_CONFIG_USE_USB=0`。
-3. 设置目标编译参数和宏后完整重编。不要递归收集所有 `port.c` 或混用上一个目标的对象文件。
-
-### 接法二 · 导出一个独立的 port.c
-
-在工程根目录执行下面的命令。例子将 M3 入口和全部私有汇编片段合成一份文件。
-可以把它复制到不保留 `GCC/common` 的 SDK 工程。导出器不覆盖已有文件。
-
-```powershell
-python -B BitRTOS/Port/export_port.py ARM_CM3 --out-dir build/arm_cm3
-```
-
-导出结果只依赖同版本 RTOS 的公共头和私有头。换代内核时重新导出。
-两个接法二选一，不能同时链接。导出工具只在开发机使用。
+1. 从上表打开对应文件，复制到你的 SDK 源码目录，或直接将原文件加入构建。以 STM32F446 硬浮点为例，复制 [ARM_CM4F/port.c](GCC/ARM_CM4F/port.c)，所有编译单元使用 `-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard`。
+2. 编译 `BitRTOS/Core/Src`、`BitRTOS/IPC`、`BitRTOS/Memory` 和 `BitRTOS/Services` 下的 C 文件。应用和内核都要能找到 `BitRTOS/Core/Inc`，内核和端口还需 `BitRTOS/Core/Private`。首次集成可统一定义 `RTOS_CONFIG_USE_USB=0`。
+3. 按下表配置 BSP 和异常向量。CubeIDE 的 Debug、Release 等每种配置都只编译一个 `port.c`。复制文件后须排除原文件和其他端口，避免符号重复。
+4. 更换 MCU、浮点 ABI 或内核版本时，重新选择对应文件，核对编译选项并完整重编。检查链接映射中只有一份端口实现。
 
 ## BSP 核对清单
 
@@ -67,12 +56,12 @@ Handler 名称，优先使用汇编尾跳，保持 LR 与 MSP。Thumb-1 可用 `
 
 ## 实现与边界
 
-- [公共实现](GCC/common/cortex_m.inc) 集中构造任务帧、校验优先级、配置 SysTick，
+- 每份 `port.c` 都负责构造任务帧、校验优先级、配置 SysTick，
   内联临界区仍由 [rtos_port.h](../Core/Inc/rtos_port.h) 提供。调度器经私有接口保存和
-  回滚启动屏蔽值。失败时先检查 `rtos_start()` 返回码，再查看 [启动契约](../../docs/ai/contracts_kernel.md#api-rtos_start)。
-- [基线实现](GCC/common/baseline_context.inc) 使用 PRIMASK，以低寄存器搬运 R8–R11，
+  回滚启动屏蔽值。失败时先检查 `rtos_start()` 返回码，再查看 [启动契约](../../docs/api.md#api-rtos_start)。
+- [基线实现（M0 示例）](GCC/ARM_CM0/port.c) 使用 PRIMASK，以低寄存器搬运 R8–R11，
   对齐字访问优先级字段。M0、M0+、M23 都不执行 BASEPRI、FAULTMASK 或 FPU 指令。
-- [主线实现](GCC/common/mainline_context.inc) 使用 SVC 启动。开关决定是否生成
+- [主线实现（M4F 示例）](GCC/ARM_CM4F/port.c) 使用 SVC 启动。仅浮点端口包含
   S16–S31 保存与恢复。M7 早期修订版须结合芯片勘误复核屏蔽切换时序。
 - Armv8-M 限于无安全扩展或纯 Non-secure 运行。基本帧返回码为 `0xFFFFFFBC`。
   不支持安全任务、跨安全域线程调用、Secure 工程或每任务 PSPLIM。
