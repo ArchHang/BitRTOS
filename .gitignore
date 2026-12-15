@@ -6,20 +6,20 @@
 !/AGENTS.md
 !/BitRTOS/
 !/examples/
+!/tools/
+/tools/*
+!/tools/bitrtos.py
+!/tools/bitrtos_contracts.py
+!/tools/bitrtos_usage.py
 !/docs/
 
 /docs/*
 !/docs/README.md
 !/docs/rtos_design.md
 !/docs/BitRTOS-developer-handbook.html
-!/docs/developer/
-!/docs/ai/
+!/docs/api.md
+!/docs/api_index.json
 !/docs/images/
-/docs/ai/*
-!/docs/ai/README.md
-!/docs/ai/api_index.json
-!/docs/ai/contracts_*.md
-!/docs/ai/debugging.md
 /docs/images/*
 !/docs/images/*.png
 

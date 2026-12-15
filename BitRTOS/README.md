@@ -1,7 +1,7 @@
 # BitRTOS 源码导览
 
-按符号查询精确调用约束、当前实现偏差及可编译例子，见[AI开发资料](../docs/ai/README.md)；
-公共目录中的内部/移植原语与应用API在契约中分别分类。
+按符号查调用约束请看 [API 参考](../docs/api.md)，按业务查用法请看[应用示例](../examples/README.md)。
+公共头还声明了内核内部接口与移植入口，调用前请核对各符号的分类。
 
 自研实现按共享状态的归属组织，公共头文件统一保留在 `Core/Inc/`。源码目录分别对应内核机制、IPC 对象、内存、后台服务、USB 适配和处理器端口；第三方 CherryUSB 保留独立边界。
 
@@ -33,10 +33,8 @@ BitRTOS/
 │   ├── rtos_usb_osal.c            # RTOS 句柄封装、对象池、USB 堆与 usb_osal_*
 │   ├── rtos_usb_device.c          # 复合设备描述符、CDC/HID、F446 FIFO 策略
 │   └── rtos_usb_msc.c             # MSC RAM 盘后端与扇区统计
-├── Port/                          # 端口选型、单文件导出与 GCC 实现
-│   ├── GCC/ARM_*/port.c            # 只编译匹配的一个入口
-│   ├── GCC/common/                 # 共享实现、基线与主线异常处理
-│   └── export_port.py              # 导出独立 port.c
+├── Port/                          # 处理器选型与移植说明
+│   └── GCC/ARM_*/port.c            # 每个目标一份完整实现，按需复制一份
 └── lib/third/CherryUSB/           # 裁剪后的第三方设备栈及 DWC2 驱动
 ```
 
@@ -46,9 +44,13 @@ BitRTOS/
 
 信号量、互斥锁、队列和事件组共享等待协议，但分别管理令牌、所有权、消息和位条件，继续保留四个实现文件。合并这些对象会扩大单文件职责，不能消除它们的语义差异。通用堆和固定块池同属内存管理，但分配算法、元数据与时延不同，因此只归入共同目录，不合成一个分配器。
 
+`RTOS_CONFIG_USE_HEAP=0` 时可省略 `Memory/rtos_heap.c`，也可保留在源文件清单中。
+静态任务、固定块池和 IPC 不依赖该实现。保留堆并禁用动态任务时只需设置
+`RTOS_CONFIG_USE_DYNAMIC_TASKS=0`。切换配置后全量重编。
+
 `rtos_heap.c` 实现 `rtos_heap.h` 声明的通用堆 API。分配按地址 first-fit 搜索，检查点可跳过
 已知不足的前缀。释放最多合并紧邻的高地址空闲块，申请较大空间时按需合并连续空闲块。
-[通用堆契约](../docs/ai/contracts_ipc_memory.md#api-rtos_heap_init) · [固定池与所有权](../docs/developer/ipc-memory.md)
+[通用堆契约](../docs/api.md#api-rtos_heap_init) · [固定池与所有权](../docs/README.md#ipc-memory)
 
 就绪环与延时链共同复用 TCB 链接字段，到期处理直接把任务送回就绪集合，仍由调度器统一维护；本次不为减少文件行数增加新的热路径接口。USB 的两层 OSAL 封装合并到一个文件；CDC/HID 共享设备会话、描述符和回调状态，保持在设备文件中；MSC 存储后端单列，便于替换为实际介质。
 
@@ -85,8 +87,8 @@ flowchart TB
 
 将 `Core/Inc` 作为公共包含路径，内核另需 `Core/Private`。
 编译 `Core/Src`、`IPC`、`Memory` 和 `Services` 的 C 文件，按
-[处理器端口表](Port/README.md) 选择一个入口。首次接入建议定义
-`RTOS_CONFIG_USE_USB=0`，关闭 USB 适配。需要 USB 时请按[设备接入指南](../docs/developer/usb.md)补齐组件与板级资源。
+[处理器端口表](Port/README.md) 选择一个完整的 `port.c` 编译。首次接入建议定义
+`RTOS_CONFIG_USE_USB=0`，关闭 USB 适配。需要 USB 时请按[设备接入指南](../docs/README.md#usb)补齐组件与板级资源。
 
 应用通过 `rtos.h` 使用公共接口。更换端口、升级内核或修改配置后要完整重编，
 以免任务控制块、内存池或性能快照结构的布局不一致。

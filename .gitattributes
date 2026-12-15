@@ -1,8 +1,7 @@
 *.c text eol=lf
 *.h text eol=lf
-*.inc text eol=lf
-*.py text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+*.py text eol=lf
 *.html text eol=lf
 *.png binary

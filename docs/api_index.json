@@ -1,5 +1,8 @@
 {
   "schema_version": 1,
+  "contract_version": 1,
+  "contract_count": 64,
+  "reference_sha256": "f1594634ee1bce1f836d1ba93064b843507e8d51fc798515ee98ed9ddac6a252",
   "primary_scope": "all callable declarations/header inlines/function-like macros and declared external variables in BitRTOS/Core/Inc/*.h; all conditional branches scanned",
   "supplemental_scope": "documented CherryUSB bridge/callback symbols only; not the complete third-party API",
   "semantic_review": "manual source review is required; declaration matching does not prove contract semantics",
@@ -12,7 +15,7 @@
       "classification": "application",
       "kind": "function",
       "signature": "const char *rtos_get_version(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -31,7 +34,11 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_init(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -50,7 +57,11 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_start(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -69,7 +80,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_ASSERT(cond)",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -94,7 +105,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_ASSERT_ISR_OK()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -119,7 +130,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_ASSERT_ISR_STATE_OK(in_isr)",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -143,7 +154,10 @@
       "anchor": "api-rtos_event_clear",
       "classification": "public",
       "signature": "rtos_event_bits_t rtos_event_clear(rtos_event_t *event, rtos_event_bits_t bits);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -161,7 +175,10 @@
       "anchor": "api-rtos_event_deinit",
       "classification": "public",
       "signature": "rtos_status_t rtos_event_deinit(rtos_event_t *event);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -179,7 +196,7 @@
       "anchor": "api-rtos_event_get",
       "classification": "public",
       "signature": "rtos_event_bits_t rtos_event_get(const rtos_event_t *event);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -197,7 +214,11 @@
       "anchor": "api-rtos_event_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_event_init(rtos_event_t *event);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -215,7 +236,10 @@
       "anchor": "api-rtos_event_set",
       "classification": "public",
       "signature": "rtos_event_bits_t rtos_event_set(rtos_event_t *event, rtos_event_bits_t bits);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -233,7 +257,14 @@
       "anchor": "api-rtos_event_wait",
       "classification": "public",
       "signature": "rtos_event_bits_t rtos_event_wait(rtos_event_t *event, rtos_event_bits_t bits, uint32_t mode, rtos_tick_t timeout);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -251,7 +282,16 @@
       "anchor": "api-rtos_heap_alloc",
       "classification": "public",
       "signature": "void *rtos_heap_alloc(uint32_t size);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "units": {
+          "size": "bytes"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -269,7 +309,13 @@
       "anchor": "api-rtos_heap_free",
       "classification": "public",
       "signature": "void rtos_heap_free(void *ptr);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -287,7 +333,10 @@
       "anchor": "api-rtos_heap_get_alloc_count",
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_alloc_count(void);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -305,7 +354,10 @@
       "anchor": "api-rtos_heap_get_free",
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_free(void);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -323,7 +375,10 @@
       "anchor": "api-rtos_heap_get_free_count",
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_free_count(void);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -341,7 +396,13 @@
       "anchor": "api-rtos_heap_get_max_alloc",
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_max_alloc(void);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -359,7 +420,13 @@
       "anchor": "api-rtos_heap_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_heap_init(void);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -377,7 +444,11 @@
       "anchor": "api-rtos_mempool_alloc",
       "classification": "public",
       "signature": "void *rtos_mempool_alloc(rtos_mempool_t *pool);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "transfer": "borrow_block"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -395,7 +466,11 @@
       "anchor": "api-rtos_mempool_free",
       "classification": "public",
       "signature": "rtos_status_t rtos_mempool_free(rtos_mempool_t *pool, void *block);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "transfer": "return_block"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -413,7 +488,7 @@
       "anchor": "api-rtos_mempool_get_free",
       "classification": "public",
       "signature": "uint32_t rtos_mempool_get_free(const rtos_mempool_t *pool);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -431,7 +506,19 @@
       "anchor": "api-rtos_mempool_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_mempool_init(rtos_mempool_t *pool, void *base, uint32_t block_size, uint32_t block_count);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "pool",
+          "base"
+        ],
+        "units": {
+          "block_size": "bytes",
+          "block_count": "items"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -449,7 +536,19 @@
       "anchor": "api-rtos_mempool_init_indexed",
       "classification": "public",
       "signature": "rtos_status_t rtos_mempool_init_indexed(rtos_mempool_t *pool, void *base, uint32_t block_size, uint32_t block_count, const rtos_mempool_index_t *index);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "pool",
+          "base"
+        ],
+        "units": {
+          "block_size": "bytes",
+          "block_count": "items"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -467,7 +566,10 @@
       "anchor": "api-rtos_mutex_deinit",
       "classification": "public",
       "signature": "rtos_status_t rtos_mutex_deinit(rtos_mutex_t *mutex);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -485,7 +587,10 @@
       "anchor": "api-rtos_mutex_give",
       "classification": "public",
       "signature": "rtos_status_t rtos_mutex_give(rtos_mutex_t *mutex);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -503,7 +608,14 @@
       "anchor": "api-rtos_mutex_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_mutex_init(rtos_mutex_t *mutex);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "mutex"
+        ]
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -521,7 +633,14 @@
       "anchor": "api-rtos_mutex_take",
       "classification": "public",
       "signature": "rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -543,7 +662,7 @@
       "variants": [
         "#define rtos_perf_cycles_to_us(c) (0U)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -571,7 +690,7 @@
       "variants": [
         "#define rtos_perf_get_all_tasks(a, m, c) ((void)(a), (void)(m), (void)(c), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -599,7 +718,7 @@
       "variants": [
         "#define rtos_perf_get_all_tasks_basic(a, m, c) ((void)(a), (void)(m), (void)(c), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -627,7 +746,7 @@
       "variants": [
         "#define rtos_perf_get_cpu_usage() (0U)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -655,7 +774,7 @@
       "variants": [
         "#define rtos_perf_get_cycles() (0U)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -683,7 +802,7 @@
       "variants": [
         "#define rtos_perf_get_memory(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -711,7 +830,7 @@
       "variants": [
         "#define rtos_perf_get_switch_rate() (0U)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -739,7 +858,7 @@
       "variants": [
         "#define rtos_perf_get_system(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -767,7 +886,7 @@
       "variants": [
         "#define rtos_perf_get_task(t, s) ((void)(t), (void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -795,7 +914,7 @@
       "variants": [
         "#define rtos_perf_init() ((rtos_status_t)RTOS_OK)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -823,7 +942,7 @@
       "variants": [
         "#define rtos_perf_init_cycles() ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -851,7 +970,7 @@
       "variants": [
         "#define rtos_perf_on_context_switch(p, n) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -879,7 +998,7 @@
       "variants": [
         "#define rtos_perf_on_pend_switch() ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -907,7 +1026,7 @@
       "variants": [
         "#define rtos_perf_on_scheduler_start() ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -935,7 +1054,7 @@
       "variants": [
         "#define rtos_perf_on_task_created(t) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -963,7 +1082,7 @@
       "variants": [
         "#define rtos_perf_on_task_deleted(t) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -991,7 +1110,7 @@
       "variants": [
         "#define rtos_perf_register_pool(p) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1019,7 +1138,7 @@
       "variants": [
         "#define rtos_perf_reset() ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1047,7 +1166,7 @@
       "variants": [
         "#define rtos_perf_task_at(i) ((rtos_tcb_t *)NULL)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1075,7 +1194,7 @@
       "variants": [
         "#define rtos_perf_task_registry_count() (0U)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1100,7 +1219,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_PORT_DISABLE_INTERRUPTS()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1119,7 +1238,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_PORT_ENABLE_INTERRUPTS()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1138,7 +1257,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_PORT_ENTER_CRITICAL()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1157,7 +1276,7 @@
       "classification": "port_internal",
       "kind": "macro",
       "signature": "RTOS_PORT_ENTER_LOCAL_CRITICAL()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1176,7 +1295,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_PORT_EXIT_CRITICAL()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1195,7 +1314,7 @@
       "classification": "port_internal",
       "kind": "macro",
       "signature": "RTOS_PORT_EXIT_LOCAL_CRITICAL(mask)",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1214,7 +1333,7 @@
       "classification": "macro",
       "kind": "macro",
       "signature": "RTOS_PORT_IN_ISR()",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1233,7 +1352,8 @@
       "classification": "variable",
       "kind": "variable",
       "signature": "extern uint32_t SystemCoreClock;",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "provided_by": "Target BSP or CMSIS device system file",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1242,8 +1362,7 @@
           "signature": "extern uint32_t SystemCoreClock;",
           "parameters": ""
         }
-      ],
-      "provided_by": "Target BSP or CMSIS device system file"
+      ]
     },
     {
       "name": "rtos_port_context_switch",
@@ -1253,7 +1372,7 @@
       "classification": "port_internal",
       "kind": "function",
       "signature": "void rtos_port_context_switch(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1272,7 +1391,7 @@
       "classification": "variable",
       "kind": "variable",
       "signature": "extern volatile uint32_t rtos_port_crit_nest;",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1291,7 +1410,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_port_critical_nesting_error(uint32_t nesting);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1310,7 +1429,7 @@
       "classification": "port_lowlevel",
       "kind": "function",
       "signature": "void rtos_port_disable_interrupts(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1329,7 +1448,7 @@
       "classification": "port_lowlevel",
       "kind": "function",
       "signature": "void rtos_port_enable_interrupts(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1348,7 +1467,7 @@
       "classification": "inline_port",
       "kind": "inline",
       "signature": "static inline void rtos_port_enter_critical(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1367,7 +1486,7 @@
       "classification": "port_internal",
       "kind": "inline",
       "signature": "static inline uint32_t rtos_port_enter_local_critical(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1386,7 +1505,7 @@
       "classification": "inline_port",
       "kind": "inline",
       "signature": "static inline void rtos_port_exit_critical(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1405,7 +1524,7 @@
       "classification": "port_internal",
       "kind": "inline",
       "signature": "static inline void rtos_port_exit_local_critical(uint32_t mask);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1424,7 +1543,7 @@
       "classification": "port_observation",
       "kind": "function",
       "signature": "uint32_t rtos_port_get_critical_nesting(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1443,7 +1562,7 @@
       "classification": "port_observation",
       "kind": "function",
       "signature": "uint32_t rtos_port_get_interrupt_mask(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1462,7 +1581,7 @@
       "classification": "inline_port",
       "kind": "inline",
       "signature": "static inline rtos_bool_t rtos_port_in_isr(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1481,7 +1600,7 @@
       "classification": "port_internal",
       "kind": "function",
       "signature": "rtos_stack_t *rtos_port_init_stack(rtos_stack_t *stack_top, uint32_t stack_size, rtos_task_func_t entry, void *arg);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1500,7 +1619,7 @@
       "classification": "port_observation",
       "kind": "function",
       "signature": "uint32_t rtos_port_isr_priority(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1519,7 +1638,7 @@
       "classification": "exception_entry",
       "kind": "function",
       "signature": "void rtos_port_pend_sv_handler(void) __attribute__((naked));",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1538,7 +1657,7 @@
       "classification": "variable",
       "kind": "variable",
       "signature": "extern volatile uint32_t rtos_port_saved_mask;",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1557,7 +1676,7 @@
       "classification": "port_lowlevel",
       "kind": "function",
       "signature": "void rtos_port_set_interrupt_mask(uint32_t mask);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1576,7 +1695,7 @@
       "classification": "port_internal",
       "kind": "function",
       "signature": "void rtos_port_start_first_task(void) __attribute__((noreturn));",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1595,7 +1714,7 @@
       "classification": "port_internal",
       "kind": "function",
       "signature": "void rtos_port_start_scheduler(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1614,7 +1733,7 @@
       "classification": "exception_entry",
       "kind": "function",
       "signature": "void rtos_port_svc_handler(void) __attribute__((naked));",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1633,7 +1752,7 @@
       "classification": "exception_entry",
       "kind": "function",
       "signature": "void rtos_port_sys_tick_handler(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1651,7 +1770,10 @@
       "anchor": "api-rtos_queue_deinit",
       "classification": "public",
       "signature": "rtos_status_t rtos_queue_deinit(rtos_queue_t *queue);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1669,7 +1791,7 @@
       "anchor": "api-rtos_queue_get_count",
       "classification": "public",
       "signature": "uint32_t rtos_queue_get_count(const rtos_queue_t *queue);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1687,7 +1809,7 @@
       "anchor": "api-rtos_queue_get_free",
       "classification": "public",
       "signature": "uint32_t rtos_queue_get_free(const rtos_queue_t *queue);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1705,7 +1827,19 @@
       "anchor": "api-rtos_queue_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_queue_init(rtos_queue_t *queue, void *storage, uint32_t item_size, uint32_t capacity);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "queue",
+          "storage"
+        ],
+        "units": {
+          "item_size": "bytes",
+          "capacity": "items"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1723,7 +1857,15 @@
       "anchor": "api-rtos_queue_recv",
       "classification": "public",
       "signature": "rtos_status_t rtos_queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t timeout);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        },
+        "transfer": "receive_copy"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1741,7 +1883,15 @@
       "anchor": "api-rtos_queue_send",
       "classification": "public",
       "signature": "rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout, rtos_bool_t to_front);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        },
+        "transfer": "copy_item"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1760,7 +1910,7 @@
       "classification": "variable",
       "kind": "variable",
       "signature": "extern rtos_kernel_t rtos_kernel;",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1779,7 +1929,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_add_ready(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1798,7 +1948,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_block(rtos_tcb_t *tcb, rtos_tick_t ticks);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1817,7 +1967,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_context_switch(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1836,7 +1986,7 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_sched_state_t rtos_sched_get_state(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1855,7 +2005,7 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_tick_t rtos_sched_get_tick_count(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1874,7 +2024,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "rtos_status_t rtos_sched_init(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1893,7 +2043,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_remove_delayed(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1912,7 +2062,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_remove_ready(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1931,7 +2081,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "void rtos_sched_resume(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1950,7 +2103,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_schedule(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1969,7 +2122,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "rtos_status_t rtos_sched_start(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1988,7 +2141,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "void rtos_sched_suspend(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2007,7 +2163,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_tick(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2026,7 +2182,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_sched_unblock(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2044,7 +2200,10 @@
       "anchor": "api-rtos_sem_deinit",
       "classification": "public",
       "signature": "rtos_status_t rtos_sem_deinit(rtos_sem_t *sem);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2062,7 +2221,7 @@
       "anchor": "api-rtos_sem_get_count",
       "classification": "public",
       "signature": "uint32_t rtos_sem_get_count(const rtos_sem_t *sem);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2080,7 +2239,10 @@
       "anchor": "api-rtos_sem_give",
       "classification": "public",
       "signature": "rtos_status_t rtos_sem_give(rtos_sem_t *sem);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2098,7 +2260,11 @@
       "anchor": "api-rtos_sem_init",
       "classification": "public",
       "signature": "rtos_status_t rtos_sem_init(rtos_sem_t *sem, uint32_t init_cnt, uint32_t max_cnt);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2116,7 +2282,14 @@
       "anchor": "api-rtos_sem_take",
       "classification": "public",
       "signature": "rtos_status_t rtos_sem_take(rtos_sem_t *sem, rtos_tick_t timeout);",
-      "document": "docs/ai/contracts_ipc_memory.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2135,7 +2308,7 @@
       "classification": "weak_hook",
       "kind": "function",
       "signature": "void rtos_assert_fail(const char *cond, const char *file, int line);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2154,7 +2327,7 @@
       "classification": "weak_hook",
       "kind": "function",
       "signature": "void rtos_idle_hook(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2173,7 +2346,7 @@
       "classification": "internal_export",
       "kind": "function",
       "signature": "void rtos_idle_task(void *arg);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2192,7 +2365,7 @@
       "classification": "weak_hook",
       "kind": "function",
       "signature": "void rtos_stack_overflow_hook(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2211,7 +2384,11 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_check_exit(const rtos_tcb_t *task, uint32_t task_id);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "lifetime": "task_exit"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2230,7 +2407,21 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true,
+        "retain": [
+          "arg"
+        ],
+        "units": {
+          "stack_size": "words32"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DYNAMIC_TASKS=1",
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2249,7 +2440,19 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true,
+        "retain": [
+          "tcb",
+          "stack_buf",
+          "arg"
+        ],
+        "units": {
+          "stack_size": "words32"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2268,7 +2471,14 @@
       "classification": "application",
       "kind": "function",
       "signature": "void rtos_task_delay(rtos_tick_t ticks);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "ticks",
+        "units": {
+          "ticks": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2287,7 +2497,14 @@
       "classification": "application",
       "kind": "function",
       "signature": "void rtos_task_delay_until(rtos_tick_t *last_wake_tick, rtos_tick_t period);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "period",
+        "units": {
+          "period": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2306,7 +2523,12 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_delete(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "self": "tcb",
+        "lifetime": "task_delete"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2325,7 +2547,7 @@
       "classification": "weak_hook",
       "kind": "function",
       "signature": "void rtos_task_delete_hook(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2344,7 +2566,7 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_tcb_t *rtos_task_get_current(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2363,7 +2585,11 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_get_id(const rtos_tcb_t *task, uint32_t *id_out);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "lifetime": "task_identity"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2382,7 +2608,7 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2401,7 +2627,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type_t type);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2420,7 +2649,14 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2439,7 +2675,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_resume(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2458,7 +2697,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2477,7 +2719,11 @@
       "classification": "application",
       "kind": "function",
       "signature": "rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "other_task",
+        "self": "tcb"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2496,7 +2742,10 @@
       "classification": "application",
       "kind": "function",
       "signature": "void rtos_task_yield(void);",
-      "document": "docs/ai/contracts_kernel.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2515,7 +2764,14 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_change_period(rtos_timer_t *timer, rtos_tick_t period);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command",
+        "units": {
+          "period": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2534,7 +2790,19 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_create(rtos_timer_t *timer, const char *name, rtos_timer_cb_t callback, void *arg, rtos_tick_t period, rtos_timer_mode_t mode);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "timer",
+          "name",
+          "arg"
+        ],
+        "units": {
+          "period": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2553,7 +2821,12 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_delete(rtos_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command",
+        "lifetime": "timer_delete"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2572,7 +2845,11 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_fence_poll(uint32_t ticket);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "lifetime": "fence_poll"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2591,7 +2868,11 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_fence_submit(uint32_t *ticket);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "lifetime": "fence_submit"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2610,7 +2891,11 @@
       "classification": "initialization-internal",
       "signature": "rtos_status_t rtos_timer_init(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2629,7 +2914,7 @@
       "classification": "internal-task-entry",
       "signature": "void rtos_timer_service_task(void *arg);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2648,7 +2933,11 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_start(rtos_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2667,7 +2956,14 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_start_at(rtos_timer_t *timer, rtos_tick_t deadline);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command",
+        "units": {
+          "deadline": "absolute_tick"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2686,7 +2982,11 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_timer_stop(rtos_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2708,7 +3008,7 @@
       "variants": [
         "#define rtos_usb_cdc_available(busid) ((uint32_t)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2736,7 +3036,7 @@
       "variants": [
         "#define rtos_usb_cdc_flush_rx(busid) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2764,7 +3064,11 @@
       "variants": [
         "#define rtos_usb_cdc_init(busid, reg_base) ((rtos_status_t)RTOS_OK)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2792,7 +3096,7 @@
       "variants": [
         "#define rtos_usb_cdc_is_connected(busid) ((bool)false)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2820,7 +3124,7 @@
       "variants": [
         "#define rtos_usb_cdc_isr(busid) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2848,7 +3152,7 @@
       "variants": [
         "#define rtos_usb_cdc_read(busid, b, l, t) ((int)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2876,7 +3180,7 @@
       "variants": [
         "#define rtos_usb_cdc_write(busid, d, l, t) ((int)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2904,7 +3208,7 @@
       "variants": [
         "#define rtos_usb_free(ptr) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2932,7 +3236,7 @@
       "variants": [
         "#define rtos_usb_hid_read(busid, b, l, t) ((int)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2960,7 +3264,7 @@
       "variants": [
         "#define rtos_usb_hid_write(busid, d, l, t) ((int)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2988,7 +3292,11 @@
       "variants": [
         "#define rtos_usb_init() ((rtos_status_t)RTOS_OK)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3016,7 +3324,7 @@
       "variants": [
         "#define rtos_usb_irq_dispatch(irqn) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3044,7 +3352,7 @@
       "variants": [
         "#define rtos_usb_malloc(size) ((void *)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3069,7 +3377,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_usb_mq_t *rtos_usb_mq_create(uint32_t max_msgs);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3088,7 +3396,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_mq_delete(rtos_usb_mq_t *mq);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3107,7 +3415,14 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_mq_recv(rtos_usb_mq_t *mq, uintptr_t *addr, rtos_tick_t timeout);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3126,7 +3441,14 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_mq_send(rtos_usb_mq_t *mq, uintptr_t addr, rtos_tick_t timeout);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3148,7 +3470,7 @@
       "variants": [
         "static inline void rtos_usb_msc_get_stats(uint8_t busid, uint32_t *reads, uint32_t *writes)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3176,7 +3498,14 @@
       "variants": [
         "#define rtos_usb_msleep(ms) ((void)0)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "ms",
+        "units": {
+          "ms": "ms"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3201,7 +3530,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_usb_mutex_t *rtos_usb_mutex_create(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3220,7 +3549,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_mutex_delete(rtos_usb_mutex_t *mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3239,7 +3568,10 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_mutex_give(rtos_usb_mutex_t *mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3258,7 +3590,11 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_mutex_take(rtos_usb_mutex_t *mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "always"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3280,7 +3616,7 @@
       "variants": [
         "#define rtos_usb_register_isr(irqn, h, arg) ((rtos_status_t)RTOS_OK)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3305,7 +3641,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_usb_sem_t *rtos_usb_sem_create(uint32_t init_count, uint32_t max_count);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3324,7 +3660,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_sem_delete(rtos_usb_sem_t *sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3343,7 +3679,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_sem_give(rtos_usb_sem_t *sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3362,7 +3698,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_sem_reset(rtos_usb_sem_t *sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3381,7 +3717,14 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_sem_take(rtos_usb_sem_t *sem, rtos_tick_t timeout);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "zero_wait",
+        "wait": "timeout",
+        "units": {
+          "timeout": "ticks"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3400,7 +3743,10 @@
       "classification": "osal-adapter",
       "signature": "rtos_usb_thread_t *rtos_usb_thread_create(const char *name, uint32_t stack_size, rtos_prio_t prio, rtos_task_func_t entry, void *arg);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3419,7 +3765,10 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_thread_delete(rtos_usb_thread_t *thread);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3438,7 +3787,10 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_thread_schedule_other(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3457,7 +3809,12 @@
       "classification": "conversion-inline",
       "signature": "static inline rtos_tick_t rtos_usb_timeout_ticks(uint32_t ms)",
       "kind": "inline",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "units": {
+          "ms": "ms"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3476,7 +3833,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_usb_timer_t *rtos_usb_timer_create(const char *name, uint32_t ms, rtos_timer_cb_t cb, void *arg, bool is_periodic);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3495,7 +3852,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_timer_delete(rtos_usb_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3514,7 +3871,7 @@
       "classification": "osal-adapter",
       "signature": "rtos_status_t rtos_usb_timer_delete_checked(rtos_usb_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3533,7 +3890,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_timer_start(rtos_usb_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3552,7 +3909,7 @@
       "classification": "osal-adapter",
       "signature": "void rtos_usb_timer_stop(rtos_usb_timer_t *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3571,7 +3928,7 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_watchdog_check(rtos_watchdog_t *watchdog, uint32_t now);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3590,7 +3947,10 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_watchdog_init(rtos_watchdog_t *watchdog, uint32_t now, uint32_t timeout, uint32_t sequence);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
+      "contract": {
+        "check_result": true
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3609,7 +3969,7 @@
       "classification": "application",
       "signature": "rtos_status_t rtos_watchdog_progress(rtos_watchdog_t *watchdog, uint32_t now, uint32_t sequence);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3631,7 +3991,7 @@
       "variants": [
         "#define CONFIG_USB_PRINTF(...) printf(__VA_ARGS__)"
       ],
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3650,7 +4010,7 @@
       "classification": "driver-callback",
       "signature": "void usbd_msc_get_cap(uint8_t busid, uint8_t lun, uint32_t *block_num, uint32_t *block_size);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3669,7 +4029,7 @@
       "classification": "driver-callback",
       "signature": "int usbd_msc_sector_read(uint8_t busid, uint8_t lun, uint32_t sector, uint8_t *buffer, uint32_t length);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3688,7 +4048,7 @@
       "classification": "driver-callback",
       "signature": "int usbd_msc_sector_write(uint8_t busid, uint8_t lun, uint32_t sector, uint8_t *buffer, uint32_t length);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3707,7 +4067,7 @@
       "classification": "third-party-bridge",
       "signature": "size_t usb_osal_enter_critical_section(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3726,7 +4086,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_free(void *ptr);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3745,7 +4105,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_leave_critical_section(size_t flag);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3764,7 +4124,7 @@
       "classification": "third-party-bridge",
       "signature": "void *usb_osal_malloc(size_t size);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3783,7 +4143,7 @@
       "classification": "third-party-bridge",
       "signature": "usb_osal_mq_t usb_osal_mq_create(uint32_t max_msgs);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3802,7 +4162,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_mq_delete(usb_osal_mq_t mq);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3821,7 +4181,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_mq_recv(usb_osal_mq_t mq, uintptr_t *addr, uint32_t timeout);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3840,7 +4200,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_mq_send(usb_osal_mq_t mq, uintptr_t addr);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3859,7 +4219,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_msleep(uint32_t delay);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3878,7 +4238,7 @@
       "classification": "third-party-bridge",
       "signature": "usb_osal_mutex_t usb_osal_mutex_create(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3897,7 +4257,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_mutex_delete(usb_osal_mutex_t mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3916,7 +4276,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_mutex_give(usb_osal_mutex_t mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3935,7 +4295,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_mutex_take(usb_osal_mutex_t mutex);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3954,7 +4314,7 @@
       "classification": "third-party-bridge",
       "signature": "usb_osal_sem_t usb_osal_sem_create(uint32_t initial_count);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3973,7 +4333,7 @@
       "classification": "third-party-bridge",
       "signature": "usb_osal_sem_t usb_osal_sem_create_counting(uint32_t max_count);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -3992,7 +4352,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_sem_delete(usb_osal_sem_t sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4011,7 +4371,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_sem_give(usb_osal_sem_t sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4030,7 +4390,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_sem_reset(usb_osal_sem_t sem);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4049,7 +4409,7 @@
       "classification": "third-party-bridge",
       "signature": "int usb_osal_sem_take(usb_osal_sem_t sem, uint32_t timeout);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4068,7 +4428,7 @@
       "classification": "third-party-bridge",
       "signature": "usb_osal_thread_t usb_osal_thread_create(const char *name, uint32_t stack_size, uint32_t prio, usb_thread_entry_t entry, void *args);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4087,7 +4447,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_thread_delete(usb_osal_thread_t thread);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4106,7 +4466,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_thread_schedule_other(void);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4125,7 +4485,7 @@
       "classification": "third-party-bridge",
       "signature": "struct usb_osal_timer *usb_osal_timer_create(const char *name, uint32_t timeout_ms, usb_timer_handler_t handler, void *argument, bool is_period);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4144,7 +4504,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_timer_delete(struct usb_osal_timer *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4163,7 +4523,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_timer_start(struct usb_osal_timer *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4182,7 +4542,7 @@
       "classification": "third-party-bridge",
       "signature": "void usb_osal_timer_stop(struct usb_osal_timer *timer);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {
@@ -4201,7 +4561,7 @@
       "classification": "driver-callback",
       "signature": "void dwc2_get_user_fifo_config(uint32_t reg_base, struct usb_dwc2_user_fifo_config *config);",
       "kind": "function",
-      "document": "docs/ai/contracts_services_usb.md",
+      "document": "docs/api.md",
       "scope": "supplemental-bridge",
       "source_forms": [
         {

@@ -2,17 +2,17 @@
 
 应用从 [ai_examples.h](ai_examples.h) 引用示例声明。按功能选用相应的 C 文件，
 将 `BitRTOS/Core/Inc` 和本目录加入头文件搜索路径。示例依赖同版内核及目标 BSP。
-`ai_example_*` 为应用示例函数，内核接口见 [API 索引](../docs/ai/api_index.json)。
+`ai_example_*` 为应用示例函数，内核接口见 [API 索引](../docs/api_index.json)。
 
-第一次接入可先照 [最小静态任务](../docs/developer/integration.md#最小静态任务) 配好时基和异常，
+第一次接入可先照 [最小静态任务](../docs/README.md#最小静态任务) 配好时基和异常，
 再用 [handbook.c](handbook.c) 串起生产者、队列和消费者。
 
 | 文件 | 用途及调用前提 |
 |---|---|
 | [handbook.c](handbook.c) | 一次启动的queue/mutex/event业务链、周期任务及替代启动；下文说明其失败/寿命协议 |
 | [task_notify.c](task_notify.c) | `rtos_init`后创建持久静态worker；创建返回OK后才能公布其地址、使能会通知它的IRQ；VALUE通知代表最新值，重复到达可合并/覆盖，不保证逐条消费 |
-| [ipc.c](ipc.c) | queue/sem/mutex/event各自初始化一次后再发布；普通等待及mutex更新在运行任务中调用；`*_from_irq`必须在合法系统调用IRQ，或由合法任务调用 |
-| [memory.c](memory.c) | 堆示例在本次调用内申请/使用/归还；固定池对象和底层数组持久，避免perf注册表保留失效栈地址；池只初始化一次 |
+| [ipc.c](ipc.c) | queue/sem/mutex/event各自初始化一次后再发布；普通等待及mutex更新在运行任务中调用；`*_from_irq`必须在合法系统调用IRQ，或由合法任务调用。另含 `ai_example_sample_*` 单核采样示例，先初始化，再由唯一合法 IRQ 写入、唯一任务按批次取走，满 64 项时拒绝新样本。见[使用约束](../docs/README.md#采样中断频繁时如何减少逐条唤醒) |
+| [memory.c](memory.c) | `RTOS_CONFIG_USE_HEAP=1` 时提供堆示例，函数内完成借还。固定池用法在无堆模式下也可用，池和底层数组保持有效，池只初始化一次 |
 | [timer.c](timer.c) | 定时器子系统已初始化，配置开启时`rtos_init`会自动完成；关闭该自动初始化时须先显式调用`rtos_timer_init`；对象/回调参数终身有效，delete后不立即释放或重建 |
 | [observation.c](observation.c) | 正常任务读取perf输出，检查每次状态；两份快照不是联合事务；临界区示例不阻塞、不打印，保持成对退出 |
 | [usb.c](usb.c) | 板级时钟/引脚/IRQ/设备栈初始化及真实主机连接由业务完成；函数返回实际字节数，调用者核对是否完整；关闭配置的示例返回0，不表示USB成功 |
@@ -97,4 +97,4 @@ IRQ发送例子供另一种集成方式选择，接收逻辑应在本示例文�
    正常任务上下文使用。它不保留原先已挂起状态，也不回滚资源/外设事务，不作为通用暂停协议。
 
 本例不演示动态关闭、事务补偿、自动重传、物理外设配置或强制删除后的业务恢复。
-相关对象生命周期、数据交接与错误处理见[设计手册](../docs/rtos_design.md)和[采样实战](../docs/developer/workflow.md)。
+相关对象生命周期、数据交接与错误处理见[设计手册](../docs/rtos_design.md)和[采样实战](../docs/README.md#workflow)。
