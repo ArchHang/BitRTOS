@@ -1,5 +1,7 @@
 # BitRTOS 处理器端口
 
+**简体中文** · [English port selection and setup](../../docs/en/README.md#ports)
+
 根据架构选择 [ESP 单核裸机接入](#esp) 或 [Arm Cortex-M](#arm)。工程只编译一份端口。
 
 启用[诊断窗口](../../docs/README.md#diagnostic-window)时先核对计数源。Cortex-M 只在性能监视器已启用且 DWT 可用时默认读 CYCCNT，Xtensa 默认读 CCOUNT，RV32 默认仅用 Tick。若要测量屏蔽期间的耗时，可显式选 `RTOS_DIAG_CLOCK_BSP` 并由板级提供独立递增的 32 位 [rtos_diag_counter](../../docs/api.md#api-rtos_diag_counter) 和固定频率。先在稳定工作负载和空闲唤醒两种情况下检查 clock_state，再解释阶段耗时。

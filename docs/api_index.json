@@ -2,7 +2,7 @@
   "schema_version": 1,
   "contract_version": 1,
   "contract_count": 137,
-  "reference_sha256": "4b88fab63dae6282c84f5fc6663617bb9f151190674a5068a4a0a6dcc446a269",
+  "reference_sha256": "a464bc3ed52fe311297443b62192612876fa847d0dd13d3072f04fd258e6c950",
   "primary_scope": "all callable declarations/header inlines/function-like macros and declared external variables in BitRTOS/Core/Inc/*.h; all conditional branches scanned",
   "supplemental_scope": "documented CherryUSB bridge/callback symbols only; not the complete third-party API",
   "semantic_review": "manual source review is required; declaration matching does not prove contract semantics",

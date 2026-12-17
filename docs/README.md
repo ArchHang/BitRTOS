@@ -1,5 +1,7 @@
 # BitRTOS 开发指南
 
+**简体中文** · [English](en/README.md)
+
 [快速开始](#integration) · [选用 API](api.md#catalog) · [故障排查](#建立排障现场) · [内部架构](rtos_design.md) · [下载离线手册](https://raw.githubusercontent.com/ArchHang/BitRTOS/main/docs/BitRTOS-developer-handbook.html)
 
 手机或离线阅读时，保存上方的 HTML 文件后直接用浏览器打开。正文、目录和接口搜索均已内嵌，访问仓库中的源码链接需要联网。
@@ -1447,15 +1449,24 @@ F446 FS 配置强制 B-session 为有效，当前 DWC2 IRQ 处理未把会话结
 
 #include "rtos_usb.h"
 
-int usb_echo_once(void)
+/**
+ * @brief Echo one CDC chunk from a task with a separate 100 ms budget per call.
+ * @return Bytes sent, possibly fewer than received. Zero also covers disabled USB.
+ */
+int32_t usb_echo_once(void)
 {
+#if RTOS_CONFIG_USE_USB && RTOS_CONFIG_USB_DEVICE_MODE
     uint8_t buffer[64];
-    int received = rtos_usb_cdc_read(0U, buffer, sizeof(buffer), 100U);
+    const int32_t received = (int32_t)rtos_usb_cdc_read(0U, buffer, (uint32_t)sizeof(buffer), 100U);
+
     if (received <= 0) {
         return 0;
     }
 
-    return rtos_usb_cdc_write(0U, buffer, (uint32_t)received, 100U);
+    return (int32_t)rtos_usb_cdc_write(0U, buffer, (uint32_t)received, 100U);
+#else
+    return 0;
+#endif
 }
 ```
 

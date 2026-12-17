@@ -9,6 +9,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INDEX = ROOT / "docs/api_index.json"
 API = ROOT / "docs/api.md"
+API_EN = ROOT / "docs/en/api.md"
 _CONFIG = {
     "USE_DIAG",
     "USE_HEAP",
@@ -229,7 +230,8 @@ def fingerprint(entries: list[dict]) -> str:
         for p in (ROOT / "examples").glob("*")
         if p.suffix in {".c", ".h"}
     }
-    for name in sorted(headers | examples | {"docs/api.md"}):
+    manuals = {path.relative_to(ROOT).as_posix() for path in (API, API_EN)}
+    for name in sorted(headers | examples | manuals):
         path = (ROOT / name).resolve()
         if ROOT not in path.parents:
             raise ValueError(f"unexpected header path: {name}")
@@ -238,9 +240,10 @@ def fingerprint(entries: list[dict]) -> str:
     return digest.hexdigest()
 
 
-def sections(entries: dict[str, dict]) -> dict[str, str]:
-    """Return each original contract, stopping at the next named section."""
-    text = API.read_text(encoding="utf-8-sig")
+def sections(entries: dict[str, dict], lang: str = "zh") -> dict[str, str]:
+    """Read one reference and check its symbol set against the same index."""
+    path = {"zh": API, "en": API_EN}[lang]
+    text = path.read_text(encoding="utf-8-sig")
     result = {}
     chunks = re.split(r'<a id="([^"]+)"></a>', text)
     for anchor, body in zip(chunks[1::2], chunks[2::2]):
@@ -252,8 +255,13 @@ def sections(entries: dict[str, dict]) -> dict[str, str]:
         result[name] = body.strip()
     if result.keys() != entries.keys():
         raise ValueError(
-            f"API anchor mismatch: {result.keys() ^ entries.keys()}"
+            f"{lang} API anchor mismatch: {result.keys() ^ entries.keys()}"
         )
+    if lang == "en":
+        for name, body in result.items():
+            signature = entries[name]["signature"]
+            if f"```c\n{signature}\n```" not in body:
+                raise ValueError(f"English API signature mismatch: {name}")
     return result
 
 

@@ -90,11 +90,14 @@ def _sources(paths: list[pathlib.Path]) -> dict:
     return sources
 
 
-def _lookup(entries: dict, name: str, config: dict) -> dict:
+def _lookup(entries: dict, name: str, config: dict, lang: str = "zh") -> dict:
+    """Return the chosen language without changing the canonical entry."""
     if name not in entries:
         choices = difflib.get_close_matches(name, entries)
         raise ValueError(f"unknown symbol {name}, candidates: {choices}")
-    row = entries[name]
+    row = entries[name].copy()
+    if lang == "en":
+        row["document"] = contracts.API_EN.relative_to(contracts.ROOT).as_posix()
     examples = []
     pattern = re.compile(r"\b" + re.escape(name) + r"\s*\(")
     for file in sorted((contracts.ROOT / "examples").glob("*.c")):
@@ -110,7 +113,7 @@ def _lookup(entries: dict, name: str, config: dict) -> dict:
         )
     return {
         "entry": row,
-        "text": contracts.sections(entries)[name],
+        "text": contracts.sections(entries, lang)[name],
         "requirements": requirements,
         "parameter_limits": storage.limits(row.get("contract", {}), config),
         "examples": examples,
@@ -160,7 +163,7 @@ def _execute(args: argparse.Namespace) -> dict:
         "errors": [],
     }
     if args.command == "lookup":
-        data.update(_lookup(entries, args.name, config))
+        data.update(_lookup(entries, args.name, config, args.lang))
     elif args.command == "list":
         data["matches"] = [
             name
@@ -171,6 +174,7 @@ def _execute(args: argparse.Namespace) -> dict:
     else:
         if args.command == "verify":
             contracts.sections(entries)
+            contracts.sections(entries, "en")
             if (
                 contracts.fingerprint(index["entries"])
                 != index["reference_sha256"]
@@ -230,15 +234,25 @@ def _print(data: dict) -> None:
         entry = data["entry"]
         print(f"{entry['document']}#{entry['anchor']}")
         print(data["text"])
-        print(f"声明 {entry['header']}")
-        print(f"实现 {entry.get('implementation') or entry.get('provided_by')}")
-        print("结构化约束", entry.get("contract", "未收录"))
+        english = entry["document"] == "docs/en/api.md"
+        print("Declaration" if english else "声明", entry["header"])
+        print(
+            "Implementation" if english else "实现",
+            entry.get("implementation") or entry.get("provided_by"),
+        )
+        print(
+            "Constraints" if english else "结构化约束",
+            entry.get("contract", "unlisted" if english else "未收录"),
+        )
         if data["requirements"]:
-            print("配置要求", data["requirements"])
+            print("Configuration" if english else "配置要求", data["requirements"])
         if data["parameter_limits"]:
-            print("可检查的参数范围", data["parameter_limits"])
+            print(
+                "Parameter limits" if english else "可检查的参数范围",
+                data["parameter_limits"],
+            )
         if data["examples"]:
-            print("示例", *data["examples"])
+            print("Examples" if english else "示例", *data["examples"])
     elif "matches" in data:
         print("\n".join(data["matches"]))
     else:
@@ -270,15 +284,20 @@ def main(argv: list[str] | None = None) -> int:
     """Return 0 for success, 1 for findings at threshold, 2 for input errors."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, text in [
-        ("lookup", "按符号返回契约原文、约束、实现和示例行号"),
-        ("list", "按名称前缀检索"),
-        ("check", "检查应用源文件或目录"),
-        ("verify", "核对参考版本、文档锚点和随附示例"),
-        ("resources", "检查已链接 ELF 分区、增长、堆符号和 GCC 单帧栈预算"),
-        ("diagnose", "分析一份 BD1 诊断窗口的临界区和业务时延"),
+    for name, english, chinese in [
+        ("lookup", "Read a contract and examples (--lang en)",
+         "按符号返回契约原文、约束、实现和示例行号"),
+        ("list", "List symbols by prefix", "按名称前缀检索"),
+        ("check", "Check application sources", "检查应用源文件或目录"),
+        ("verify", "Verify both references and shipped examples",
+         "核对参考版本、双语文档锚点和随附示例"),
+        ("resources", "Check ELF regions, growth, heap and stack frames",
+         "检查已链接 ELF 分区、增长、堆符号和 GCC 单帧栈预算"),
+        ("diagnose", "Inspect a BD1 trace for latency and critical sections",
+         "分析一份 BD1 诊断窗口的临界区和业务时延"),
     ]:
-        sub = commands.add_parser(name, help=text)
+        text = f"{english} / {chinese}"
+        sub = commands.add_parser(name, help=text, description=text)
         sub.add_argument("--json", action="store_true")
         sub.set_defaults(
             define=[],
@@ -298,10 +317,14 @@ def main(argv: list[str] | None = None) -> int:
                 "--defines",
                 type=pathlib.Path,
                 action="append",
-                help="GCC -dM -E 宏快照，可重复",
+                help="GCC -dM -E macro dump, repeatable / 宏快照，可重复",
             )
         if name == "lookup":
             sub.add_argument("name")
+            sub.add_argument(
+                "--lang", choices=("zh", "en"), default="zh",
+                help="API reference language / 契约语言 (default: zh)",
+            )
         elif name == "list":
             sub.add_argument("prefix", nargs="?", default="")
             sub.add_argument("--checked", action="store_true")
@@ -310,30 +333,35 @@ def main(argv: list[str] | None = None) -> int:
                 sub.add_argument(
                     "elf" if name == "resources" else "--elf",
                     type=pathlib.Path,
-                    help="最终链接的 32 位小端 ELF",
+                    help="Linked little-endian ELF32 / 最终链接的 32 位小端 ELF",
                 )
                 sub.add_argument(
-                    "--budget", type=pathlib.Path, help="目标存储区域和资源上限 JSON"
+                    "--budget", type=pathlib.Path,
+                    help="Memory budget JSON / 目标存储区域和资源上限 JSON",
                 )
                 sub.add_argument(
-                    "--baseline", type=pathlib.Path, help="同一目标的基线 ELF"
+                    "--baseline", type=pathlib.Path,
+                    help="Baseline ELF for this target / 同一目标的基线 ELF",
                 )
                 sub.add_argument(
                     "--stack-usage",
                     type=pathlib.Path,
                     action="append",
                     default=[],
-                    help="GCC .su 文件或目录，可重复",
+                    help="GCC .su file or folder, repeatable / 文件或目录，可重复",
                 )
             if name == "diagnose":
                 sub.add_argument("log", type=pathlib.Path)
-                sub.add_argument("--budget-us", type=int, help="业务链预算，正整数微秒")
+                sub.add_argument(
+                    "--budget-us", type=int,
+                    help="Latency budget in positive microseconds / 业务链预算，正整数微秒",
+                )
             if name == "check":
                 sub.add_argument("paths", type=pathlib.Path, nargs="+")
                 sub.add_argument(
                     "--require-capacity",
                     action="store_true",
-                    help="无法核对缓冲区容量时也判为失败",
+                    help="Fail on unknown buffer sizes / 无法核对缓冲区容量时也判为失败",
                 )
                 sub.add_argument(
                     "--irq", action="append", metavar="NAME[:LOGICAL_PRIORITY]"
@@ -342,10 +370,11 @@ def main(argv: list[str] | None = None) -> int:
                     "--transfer-queue",
                     action="append",
                     metavar="NAME",
-                    help="成功发送即移交池块的队列",
+                    help="Transfer a pool block on send / 成功发送即移交池块的队列",
                 )
             sub.add_argument(
-                "--strict", action="store_true", help="待复核也返回退出码 1"
+                "--strict", action="store_true",
+                help="Exit 1 for review findings too / 待复核也返回退出码 1",
             )
     args = parser.parse_args(argv)
     try:

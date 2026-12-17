@@ -1,5 +1,7 @@
 # 可编译调用示例
 
+**简体中文** · [English example guide](../docs/en/README.md#examples)
+
 应用从 [ai_examples.h](ai_examples.h) 引用示例声明。按功能选用相应的 C 文件，
 将 `BitRTOS/Core/Inc` 和本目录加入头文件搜索路径。示例依赖同版内核及目标 BSP。
 `ai_example_*` 为应用示例函数，内核接口见 [API 索引](../docs/api_index.json)。

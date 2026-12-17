@@ -3,6 +3,7 @@
 !/.gitattributes
 !/.gitignore
 !/README.md
+!/README.en.md
 !/AGENTS.md
 !/BitRTOS/
 !/examples/
@@ -22,6 +23,11 @@
 !/docs/BitRTOS-developer-handbook.html
 !/docs/api.md
 !/docs/api_index.json
+!/docs/en/
+/docs/en/*
+!/docs/en/README.md
+!/docs/en/api.md
+!/docs/en/rtos_design.md
 !/docs/images/
 /docs/images/*
 !/docs/images/*.png

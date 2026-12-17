@@ -1,5 +1,7 @@
 # BitRTOS
 
+**简体中文** · [English](README.en.md)
+
 面向单核 MCU 的实时操作系统内核。提供 Arm Cortex-M、乐鑫 RV32 和 Xtensa 的 GCC 端口。双核 ESP 型号只使用一个应用核。
 
 [快速开始](docs/README.md#integration) · [移植选型](BitRTOS/Port/README.md) · [应用示例](examples/README.md) · [API 参考](docs/api.md#catalog) · [内部架构](docs/rtos_design.md)

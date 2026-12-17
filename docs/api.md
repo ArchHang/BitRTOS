@@ -1,5 +1,7 @@
 # BitRTOS API 参考
 
+**简体中文** · [English](en/api.md)
+
 <a id="catalog"></a>
 ## 按头文件查找符号
 

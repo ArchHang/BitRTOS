@@ -1,5 +1,7 @@
 # BitRTOS 源码导览
 
+**简体中文** · [English source map and design](../docs/en/rtos_design.md)
+
 按符号查调用约束请看 [API 参考](../docs/api.md)，按业务查用法请看[应用示例](../examples/README.md)。
 公共头还声明了内核内部接口与移植入口，调用前请核对各符号的分类。
 
