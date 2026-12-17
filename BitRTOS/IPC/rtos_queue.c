@@ -223,8 +223,24 @@ static void queue_wake_sender_on_free_slot(rtos_queue_t *queue)
     }
 }
 
-rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout,
-                              rtos_bool_t to_front)
+/* 在首次实际阻塞时固定相对超时，防御性重试不能重新获得整段预算。 */
+static inline rtos_tick_t queue_wait_budget(const rtos_deadline_t *deadline,
+                                           rtos_deadline_t *retry, rtos_tick_t timeout)
+{
+    if (deadline != NULL) {
+        return rtos_deadline_remaining(*deadline);
+    }
+
+    if (timeout != RTOS_NO_WAIT) {
+        retry->start = rtos_kernel.tick_count;
+        retry->budget = timeout > RTOS_INTERNAL_TICK_MAX_FINITE ? RTOS_WAIT_FOREVER : timeout;
+    }
+
+    return timeout;
+}
+
+static rtos_status_t queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout,
+                                rtos_bool_t to_front, const rtos_deadline_t *deadline)
 {
     if ((queue == NULL) || (item == NULL)) {
         return RTOS_ERR_NULL;
@@ -258,6 +274,8 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
         return RTOS_OK;
     }
 
+    rtos_deadline_t retry;
+
     for (;;) {
         if (queue->count < queue->capacity) {
             queue_storage_push(queue, item, (uint8_t)to_front);
@@ -265,6 +283,8 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
             RTOS_PORT_EXIT_CRITICAL();
             return RTOS_OK;
         }
+
+        timeout = queue_wait_budget(deadline, &retry, timeout);
         if (timeout == RTOS_NO_WAIT) {
             RTOS_PORT_EXIT_CRITICAL();
             return RTOS_ERR_TIMEOUT;
@@ -289,7 +309,10 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
             return result;
         }
 
-        /* 已恢复运行但仍持有传输缓冲区时，按原相对超时重试。 */
+        if (deadline == NULL) {
+            deadline = &retry;
+        }
+
         RTOS_PORT_ENTER_CRITICAL();
         if (queue->is_initialized == 0U) {
             RTOS_PORT_EXIT_CRITICAL();
@@ -298,15 +321,23 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
     }
 }
 
-static inline rtos_tick_t queue_remaining_until(rtos_tick_t deadline)
+rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout,
+                              rtos_bool_t to_front)
 {
-    const rtos_tick_t remaining = RTOS_INTERNAL_TICK_DISTANCE(deadline, rtos_kernel.tick_count);
-    return (remaining <= RTOS_INTERNAL_TICK_MAX_FINITE) ? remaining : RTOS_NO_WAIT;
+    return queue_send(queue, item, timeout, to_front, NULL);
+}
+
+rtos_status_t rtos_queue_send_until(rtos_queue_t *queue, const void *item,
+                                    rtos_deadline_t deadline, rtos_bool_t to_front)
+{
+    return queue_send(queue, item, RTOS_WAIT_FOREVER, to_front, &deadline);
 }
 
 static rtos_status_t queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t timeout,
-                                const rtos_tick_t *deadline)
+                                const rtos_deadline_t *deadline)
 {
+    rtos_deadline_t retry;
+
     if ((queue == NULL) || (item == NULL)) {
         return RTOS_ERR_NULL;
     }
@@ -336,9 +367,7 @@ static rtos_status_t queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t tim
             RTOS_PORT_EXIT_CRITICAL();
             return RTOS_OK;
         }
-        if (deadline != NULL) {
-            timeout = queue_remaining_until(*deadline);
-        }
+        timeout = queue_wait_budget(deadline, &retry, timeout);
         if (timeout == RTOS_NO_WAIT) {
             RTOS_PORT_EXIT_CRITICAL();
             return RTOS_ERR_TIMEOUT;
@@ -361,6 +390,10 @@ static rtos_status_t queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t tim
         if ((result != RTOS_OK) || (task->wait_node.payload.queue.buffer == NULL)) {
             return result;
         }
+
+        if (deadline == NULL) {
+            deadline = &retry;
+        }
     }
 }
 
@@ -369,10 +402,15 @@ rtos_status_t rtos_queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t timeo
     return queue_recv(queue, item, timeout, NULL);
 }
 
+rtos_status_t rtos_queue_recv_until(rtos_queue_t *queue, void *item, rtos_deadline_t deadline)
+{
+    return queue_recv(queue, item, RTOS_WAIT_FOREVER, &deadline);
+}
+
 rtos_status_t rtos_internal_queue_recv_until(rtos_queue_t *queue, void *item,
                                              rtos_tick_t deadline)
 {
-    return queue_recv(queue, item, RTOS_WAIT_FOREVER, &deadline);
+    return rtos_queue_recv_until(queue, item, rtos_deadline_at(deadline));
 }
 
 uint32_t rtos_queue_get_count(const rtos_queue_t *queue)

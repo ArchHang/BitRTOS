@@ -10,6 +10,7 @@ import dataclasses
 import re
 
 import bitrtos_contracts as contracts
+import bitrtos_storage as storage
 
 
 @dataclasses.dataclass(frozen=True)
@@ -62,6 +63,7 @@ TOKEN = re.compile(
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 IRQ = re.compile(
     r"(?:_IRQHandler|_from_irq|_from_isr)$|^(?:SysTick|PendSV|SVC)_Handler$"
+    r"|^rtos_esp_irq_handler$"
 )
 _FAULTS = {
     "NMI_Handler",
@@ -72,6 +74,8 @@ _FAULTS = {
     "SecureFault_Handler",
 }
 MASK = {
+    "rtos_diag_lock": 1,
+    "rtos_diag_unlock": -1,
     "RTOS_PORT_DISABLE_INTERRUPTS": 1,
     "RTOS_PORT_ENABLE_INTERRUPTS": -1,
     "rtos_port_disable_interrupts": 1,
@@ -205,6 +209,9 @@ _CONTROL = {
     "_Static_assert",
     "alignof",
     "__attribute__",
+    "volatile",
+    "__volatile__",
+    "__volatile",
     "_Alignas",
 }
 _IDENT = re.compile(r"[a-zA-Z_]\w*")
@@ -412,6 +419,7 @@ def _lifetime(fn: _Function, entries: dict, emit) -> None:
         "rtos_mempool_free": 1,
         "rtos_timer_create": 0,
         "rtos_task_create_static": 0,
+        "rtos_task_handle_create_static": 1,
     }
     for call in fn.calls:
         policy = entries.get(call.api, {}).get("contract", {})
@@ -472,7 +480,7 @@ def _ownership(fn: _Function, queues: set[str], emit) -> None:
         if call.api == "rtos_mempool_alloc" and args and w[call.pos - 1] == "=":
             acquired[w[call.pos - 2]] = args[0]
         if (
-            call.api != "rtos_queue_send"
+            call.api not in ("rtos_queue_send", "rtos_queue_send_until")
             or len(args) < 2
             or args[0].removeprefix("&") not in queues
         ):
@@ -518,7 +526,14 @@ def _ownership(fn: _Function, queues: set[str], emit) -> None:
 
 
 def _local(
-    fn: _Function, entries: dict, config: dict, queues: set, findings: list
+    fn,
+    entries,
+    config,
+    queues,
+    findings,
+    declarations,
+    capacities,
+    require_capacity,
 ) -> None:
     def emit(call, rule, message, level="error", api=""):
         item = _finding(fn, call, rule, message, severity=level)
@@ -536,11 +551,35 @@ def _local(
         policy = entry.get("contract")
         if not policy:
             continue
+        for condition in entry.get("effective_when", []):
+            key, expected = condition.split("=")
+            if key in config and config[key] != int(expected):
+                emit(
+                    call,
+                    "RTOS015",
+                    f"{condition} 未满足，接口可能只返回占位值，核对预处理结果",
+                    "review",
+                )
+                break
         if policy.get("check_result") and call.ignored:
-            emit(call, "RTOS001", "检查创建或初始化结果，失败时停止发布对象")
+            message = "检查调用结果，失败时停止依赖该结果的操作"
+            if call.api.startswith("rtos_diag_"):
+                message = "检查诊断接口返回码，失败时标识缺失证据"
+            elif call.api.startswith("rtos_watchdog_"):
+                message = "检查看门狗返回码，超时或进度停滞时禁止继续喂狗"
+            emit(call, "RTOS001", message)
         params = contracts.parameters(entry)
         if len(params) != len(call.args):
             emit(call, "RTOS010", f"应有 {len(params)} 个实参，核对宏展开和原型", "review")
+        elif "bounds" in policy or "storage" in policy:
+            named = dict(zip(params, map(_value, call.args)))
+            evidence = storage.check(
+                fn, call, named, policy, config, declarations, emit
+            )
+            if evidence:
+                capacities.append(evidence)
+                if require_capacity and evidence["status"] == "UNRESOLVED":
+                    emit(call, "RTOS016", "无法静态核对容量，请提供带行标记的 .i 或显式检查缓冲区")
         for i, param in enumerate(params[: len(call.args)]):
             if param in policy.get("retain", []) and call.locals[i]:
                 emit(
@@ -560,6 +599,18 @@ def _local(
                     and "/" not in call.args[i]
                 ):
                     emit(call, "RTOS005", "栈容量以 32 位字计，sizeof 返回字节数")
+            if unit == "deadline" and (
+                _CONSTANT.fullmatch(value)
+                or value == "RTOS_NO_WAIT"
+                or value.startswith(
+                    ("rtos_deadline_remaining(", "rtos_sched_get_tick_count(")
+                )
+            ):
+                emit(
+                    call,
+                    "RTOS005",
+                    f"{param} 需传入 rtos_deadline_after 或 at 构造的值",
+                )
             if unit == "ms" and value.startswith("rtos_usb_timeout_ticks("):
                 emit(call, "RTOS005", f"{param} 需要毫秒，传入值已经换算为 tick")
 
@@ -591,6 +642,11 @@ def _context(
     if wait and wait not in ("always", "timer_command"):
         may_wait = timeout != "RTOS_NO_WAIT" and not ZERO.fullmatch(timeout)
         uncertain = may_wait and not _CONSTANT.fullmatch(timeout)
+    if policy.get("units", {}).get(wait) == "deadline":
+        duration = re.fullmatch(r"rtos_deadline_after\(([^()]+)\)", timeout)
+        ticks = duration.group(1) if duration else ""
+        may_wait = ticks != "RTOS_NO_WAIT" and not ZERO.fullmatch(ticks)
+        uncertain = may_wait and not _CONSTANT.fullmatch(ticks)
     target = args.get(policy.get("self"), "")
     current = target in ("NULL", "rtos_task_get_current()") or ZERO.fullmatch(
         target
@@ -599,7 +655,7 @@ def _context(
         restriction = policy.get("irq")
         if restriction == "forbidden":
             results.append(_finding(fn, call, "RTOS002", "该接口仅限线程上下文", chain))
-        elif urgent and restriction:
+        elif urgent and restriction and restriction != "observe":
             results.append(
                 _finding(fn, call, "RTOS002", "IRQ 优先级超出系统调用范围", chain)
             )
@@ -616,6 +672,16 @@ def _context(
             )
         elif restriction == "other_task" and current:
             results.append(_finding(fn, call, "RTOS002", "IRQ 只能挂起其他任务", chain))
+        elif restriction == "other_task" and policy.get("self") == "handle":
+            results.append(
+                _finding(
+                    fn, call, "RTOS002", "核对句柄未指向被中断的当前任务", chain, "review"
+                )
+            )
+    if policy.get("self") == "handle" and (masked or call.masked):
+        results.append(
+            _finding(fn, call, "RTOS003", "核对句柄不会在屏蔽期间删除或挂起自身", chain, "review")
+        )
     if (masked or call.masked) and (may_wait or current):
         results.append(
             _finding(
@@ -660,6 +726,7 @@ def _walk(
     if missing:
         raise ValueError(f"IRQ entry not found: {sorted(missing)}")
     seen = collections.defaultdict(set)
+    from_irq = set()
     results = []
     while work:
         i, irq, urgent, masked, values, chain = work.popleft()
@@ -669,6 +736,8 @@ def _walk(
         if len(seen[i]) >= _MAX_STATES:
             raise ValueError(f"too many contexts for {functions[i].name}")
         seen[i].add(state)
+        if irq:
+            from_irq.add(i)
         fn = functions[i]
         bindings = dict(zip(fn.params, values))
         for call in fn.calls:
@@ -730,6 +799,21 @@ def _walk(
                         call.api,
                     )
                 )
+    if reviews:
+        for i, fn in enumerate(functions):
+            if i in from_irq:
+                continue
+            for call in fn.calls:
+                policy = entries.get(call.api, {}).get("contract", {})
+                if policy.get("irq") == "irq_entry":
+                    item = _finding(
+                        fn,
+                        call,
+                        "RTOS002",
+                        "未追溯到 USB 中断入口，请检查调用路径或传入 --irq",
+                        severity="review",
+                    )
+                    results.append(_linked(item, entries, call.api))
     return results
 
 
@@ -783,13 +867,21 @@ def inspect_files(
     config: dict,
     queues: set,
     reviews: bool = True,
+    require_capacity: bool = False,
 ) -> dict:
     """Inspect a group of translation units with scoped static definitions."""
     functions = []
     findings = []
+    declarations = {}
+    capacities = []
     for path, source in sources.items():
         try:
-            functions.extend(_functions(path, source))
+            units = _functions(path, source)
+            if units:
+                declarations[path] = storage.Declarations(
+                    units[0].words, units[0].pairs
+                )
+                functions.extend(units)
         except (ValueError, IndexError) as error:
             raise ValueError(f"{path}: {error}") from error
     if not functions:
@@ -798,7 +890,7 @@ def inspect_files(
         _value(c.args[0]).removeprefix("&")
         for fn in functions
         for c in fn.calls
-        if c.api == "rtos_queue_send" and c.args
+        if c.api in ("rtos_queue_send", "rtos_queue_send_until") and c.args
     }
     if queues - transfers:
         raise ValueError(
@@ -806,7 +898,16 @@ def inspect_files(
         )
     definitions = {fn.name for fn in functions}
     for fn in functions:
-        _local(fn, entries, config, queues, findings)
+        _local(
+            fn,
+            entries,
+            config,
+            queues,
+            findings,
+            declarations[fn.path],
+            capacities,
+            require_capacity,
+        )
         if reviews:
             _names(fn, entries, definitions, findings)
     findings.extend(_walk(functions, entries, irq_names, reviews))
@@ -828,5 +929,9 @@ def inspect_files(
         "functions": len(functions),
         "checked_apis": sorted(covered),
         "other_apis": sorted(other),
+        "capacities": capacities,
+        "capacity_summary": dict(
+            collections.Counter(row["status"] for row in capacities)
+        ),
         "findings": [dataclasses.asdict(f) for f in result],
     }

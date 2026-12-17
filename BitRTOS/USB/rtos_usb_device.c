@@ -672,15 +672,14 @@ bool rtos_usb_cdc_is_connected(uint8_t busid)
     return s_cdc_dev[busid].connected;
 }
 
-/* One budget covers lock contention, old transfers, and all chunks. Subtracting
- * elapsed ticks also works when tick_count wraps during an operation. */
-static rtos_tick_t usb_timeout_remaining(rtos_tick_t started, rtos_tick_t budget)
+/* 接口层只换算一次预算，锁与信号量在登记等待时读取剩余时间。 */
+static rtos_status_t usb_wait_completion(rtos_usb_sem_t *signal, rtos_deadline_t deadline)
 {
-    if (budget == RTOS_WAIT_FOREVER) {
-        return RTOS_WAIT_FOREVER;
+    if (signal == NULL) {
+        return RTOS_ERR_NULL;
     }
-    rtos_tick_t elapsed = rtos_sched_get_tick_count() - started;
-    return elapsed >= budget ? 0U : budget - elapsed;
+
+    return rtos_sem_take_until(&signal->sem, deadline);
 }
 
 int rtos_usb_cdc_write(uint8_t busid, const uint8_t *data, uint32_t len, uint32_t timeout_ms)
@@ -696,22 +695,21 @@ int rtos_usb_cdc_write(uint8_t busid, const uint8_t *data, uint32_t len, uint32_
         return 0;
     }
 
-    rtos_tick_t started = rtos_sched_get_tick_count();
-    rtos_tick_t budget = rtos_usb_timeout_ticks(timeout_ms);
+    const rtos_deadline_t deadline = rtos_deadline_after(rtos_usb_timeout_ticks(timeout_ms));
     uint32_t total_sent = 0U;
-    if (rtos_mutex_take(&dev->tx_mutex->mutex, usb_timeout_remaining(started, budget)) != RTOS_OK) {
+    if (rtos_mutex_take_until(&dev->tx_mutex->mutex, deadline) != RTOS_OK) {
         return 0;
     }
     while ((total_sent < len) && dev->connected && (session == dev->session_seq)) {
         while (dev->tx_busy) {
-            if (rtos_usb_sem_take(dev->tx_sem, usb_timeout_remaining(started, budget)) != RTOS_OK) {
+            if (usb_wait_completion(dev->tx_sem, deadline) != RTOS_OK) {
                 goto done;
             }
             if (!dev->connected || (session != dev->session_seq)) {
                 goto done;
             }
         }
-        if ((total_sent != 0U) && (usb_timeout_remaining(started, budget) == 0U)) {
+        if ((total_sent != 0U) && (rtos_deadline_remaining(deadline) == 0U)) {
             break;
         }
         uint32_t chunk = len - total_sent;
@@ -740,7 +738,7 @@ int rtos_usb_cdc_write(uint8_t busid, const uint8_t *data, uint32_t len, uint32_
         }
         while (dev->tx_done_seq == seq) {
             if (!dev->connected || (session != dev->session_seq) ||
-                (rtos_usb_sem_take(dev->tx_sem, usb_timeout_remaining(started, budget)) != RTOS_OK)) {
+                (usb_wait_completion(dev->tx_sem, deadline) != RTOS_OK)) {
                 goto done;
             }
         }
@@ -763,8 +761,7 @@ int rtos_usb_cdc_read(uint8_t busid, uint8_t *buf, uint32_t len, uint32_t timeou
     rtos_usb_cdc_dev_t *dev = &s_cdc_dev[busid];
     const uint32_t session = dev->session_seq;
     rtos_usb_sem_t *const signal = dev->rx_sem;
-    rtos_tick_t timeout = rtos_usb_timeout_ticks(timeout_ms);
-    rtos_tick_t started = rtos_sched_get_tick_count();
+    const rtos_deadline_t deadline = rtos_deadline_after(rtos_usb_timeout_ticks(timeout_ms));
 
     for (;;) {
         /* 块拷贝读取: 用 memcpy 两段拷贝替代逐字节循环 */
@@ -802,7 +799,7 @@ int rtos_usb_cdc_read(uint8_t busid, uint8_t *buf, uint32_t len, uint32_t timeou
 
         /* Keep the session check and wait registration atomic inside the semaphore. */
         if (!is_connected || signal == NULL ||
-            rtos_internal_sem_take_guarded(&signal->sem, usb_timeout_remaining(started, timeout),
+            rtos_internal_sem_take_guarded(&signal->sem, deadline,
                                            &dev->session_seq, session) != RTOS_OK) {
             return 0;
         }
@@ -860,16 +857,14 @@ int rtos_usb_hid_write(uint8_t busid, const uint8_t *data, uint32_t len, uint32_
     if (len > HID_MPS) {
         len = HID_MPS; /* 单报告最大 64B */
     }
-    rtos_tick_t timeout = rtos_usb_timeout_ticks(timeout_ms);
-    rtos_tick_t started = rtos_sched_get_tick_count();
+    const rtos_deadline_t deadline = rtos_deadline_after(rtos_usb_timeout_ticks(timeout_ms));
     int sent = 0;
-    if (rtos_mutex_take(&dev->hid_tx_mutex->mutex,
-                        usb_timeout_remaining(started, timeout)) != RTOS_OK) {
+    if (rtos_mutex_take_until(&dev->hid_tx_mutex->mutex, deadline) != RTOS_OK) {
         return 0;
     }
     while (dev->hid_tx_busy) {
         if (!dev->connected || (session != dev->session_seq) ||
-            (rtos_usb_sem_take(dev->hid_tx_sem, usb_timeout_remaining(started, timeout)) != RTOS_OK)) {
+            (usb_wait_completion(dev->hid_tx_sem, deadline) != RTOS_OK)) {
             goto done;
         }
     }
@@ -892,7 +887,7 @@ int rtos_usb_hid_write(uint8_t busid, const uint8_t *data, uint32_t len, uint32_
     }
     while (dev->hid_tx_done_seq == seq) {
         if (!dev->connected || (session != dev->session_seq) ||
-            (rtos_usb_sem_take(dev->hid_tx_sem, usb_timeout_remaining(started, timeout)) != RTOS_OK)) {
+            (usb_wait_completion(dev->hid_tx_sem, deadline) != RTOS_OK)) {
             goto done;
         }
     }
@@ -913,8 +908,7 @@ int rtos_usb_hid_read(uint8_t busid, uint8_t *buf, uint32_t len, uint32_t timeou
     rtos_usb_cdc_dev_t *dev = &s_cdc_dev[busid];
     const uint32_t session = dev->session_seq;
     rtos_usb_sem_t *const signal = dev->hid_rx_sem;
-    rtos_tick_t timeout = rtos_usb_timeout_ticks(timeout_ms);
-    rtos_tick_t started = rtos_sched_get_tick_count();
+    const rtos_deadline_t deadline = rtos_deadline_after(rtos_usb_timeout_ticks(timeout_ms));
 
     for (;;) {
         /* 单槽缓冲: 有待读报告则拷贝返回 */
@@ -939,7 +933,7 @@ int rtos_usb_hid_read(uint8_t busid, uint8_t *buf, uint32_t len, uint32_t timeou
         }
 
         if (!is_connected || signal == NULL ||
-            rtos_internal_sem_take_guarded(&signal->sem, usb_timeout_remaining(started, timeout),
+            rtos_internal_sem_take_guarded(&signal->sem, deadline,
                                            &dev->session_seq, session) != RTOS_OK) {
             return 0;
         }

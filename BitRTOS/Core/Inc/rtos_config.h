@@ -23,6 +23,20 @@
 
 #include <stdint.h>
 
+/* ESP 单核端口按编译器架构选择，具体芯片由 port.c 校验。 */
+#if defined(__riscv) || defined(__XTENSA__)
+#define RTOS_PORT_ESP 1
+#if defined(__riscv) && ((__riscv_xlen != 32) || defined(__riscv_32e) || \
+    defined(__riscv_flen) || defined(__riscv_vector) || !defined(__riscv_float_abi_soft))
+#error "BitRTOS ESP requires RV32 integer registers and the ILP32 soft-float ABI"
+#endif
+#if defined(__XTENSA__) && !defined(__XTENSA_WINDOWED_ABI__)
+#error "BitRTOS ESP requires the Xtensa windowed ABI"
+#endif
+#else
+#define RTOS_PORT_ESP 0
+#endif
+
 /* 内联临界区也需了解架构。全工程必须使用同一组编译选项。 */
 #if defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
 #define RTOS_PORT_BASELINE 1
@@ -48,7 +62,7 @@
 #ifndef RTOS_CONFIG_PROFILE
 #if RTOS_PORT_BASELINE
 #define RTOS_CONFIG_PROFILE RTOS_PROFILE_SMALL
-#elif defined(__ARM_ARCH_7M__) || RTOS_PORT_ARMV8M
+#elif defined(__ARM_ARCH_7M__) || RTOS_PORT_ARMV8M || RTOS_PORT_ESP
 #define RTOS_CONFIG_PROFILE RTOS_PROFILE_CONTROL
 #else
 #define RTOS_CONFIG_PROFILE RTOS_PROFILE_DEMO
@@ -101,11 +115,19 @@
 
 /* ============================== 任务配置 ============================== */
 
-/** @brief 默认任务栈大小(单位: 字, 即 4 字节)。Cortex-M EABI 要求 8 字节栈对齐。 */
+/** @brief 建议任务栈字数，每字 4 B。ESP 同时将此值作为任务创建下限。 */
+#if defined(__XTENSA__)
+#define RTOS_CONFIG_MINIMAL_STACK_SIZE (256U)
+#else
 #define RTOS_CONFIG_MINIMAL_STACK_SIZE (128U)
+#endif
 
 /** @brief 空闲任务栈大小(单位: 字)。 */
+#if RTOS_PORT_ESP
+#define RTOS_CONFIG_IDLE_TASK_STACK_SIZE (384U)
+#else
 #define RTOS_CONFIG_IDLE_TASK_STACK_SIZE (128U)
+#endif
 
 /** @brief 系统空闲时调用的钩子函数开关。1=启用 rtos_idle_hook()。 */
 #define RTOS_CONFIG_USE_IDLE_HOOK (1)
@@ -207,7 +229,11 @@
 #endif
 
 /** @brief 软件定时器任务栈大小(字)。 */
+#if RTOS_PORT_ESP
+#define RTOS_CONFIG_TIMER_TASK_STACK_SIZE (512U)
+#else
 #define RTOS_CONFIG_TIMER_TASK_STACK_SIZE (256U)
+#endif
 
 /** @brief 软件定时器任务优先级(建议较高)。 */
 #define RTOS_CONFIG_TIMER_TASK_PRIORITY ((RTOS_CONFIG_MAX_PRIORITIES - 2U))
@@ -247,7 +273,7 @@
 
 /** @brief 仅在确认 CYCCNT 存在且允许访问时启用。关闭后以 Tick 计时。 */
 #ifndef RTOS_CONFIG_PERF_USE_DWT
-#if RTOS_PORT_BASELINE || RTOS_PORT_ARMV8M || defined(__ARM_ARCH_7M__)
+#if RTOS_PORT_BASELINE || RTOS_PORT_ARMV8M || RTOS_PORT_ESP || defined(__ARM_ARCH_7M__)
 #define RTOS_CONFIG_PERF_USE_DWT (0)
 #else
 #define RTOS_CONFIG_PERF_USE_DWT (1)
@@ -255,6 +281,54 @@
 #endif
 #if RTOS_PORT_BASELINE && RTOS_CONFIG_PERF_USE_DWT
 #error "Baseline ports require Tick timing instead of DWT CYCCNT"
+#endif
+
+/* 生产诊断独立裁剪，所有预设默认关闭。修改配置后全工程重编。 */
+#ifndef RTOS_CONFIG_USE_DIAG
+#define RTOS_CONFIG_USE_DIAG 0
+#endif
+
+#define RTOS_DIAG_CLOCK_TICK 0
+#define RTOS_DIAG_CLOCK_DWT 1
+#define RTOS_DIAG_CLOCK_CCOUNT 2
+#define RTOS_DIAG_CLOCK_BSP 3
+
+#ifndef RTOS_CONFIG_DIAG_CLOCK
+#if RTOS_CONFIG_USE_PERF_MONITOR && RTOS_CONFIG_PERF_USE_DWT
+#define RTOS_CONFIG_DIAG_CLOCK RTOS_DIAG_CLOCK_DWT
+#elif defined(__XTENSA__)
+#define RTOS_CONFIG_DIAG_CLOCK RTOS_DIAG_CLOCK_CCOUNT
+#else
+#define RTOS_CONFIG_DIAG_CLOCK RTOS_DIAG_CLOCK_TICK
+#endif
+#endif
+
+#ifndef RTOS_CONFIG_DIAG_CAPACITY
+#define RTOS_CONFIG_DIAG_CAPACITY 16U
+#endif
+
+#if RTOS_CONFIG_USE_DIAG != 0 && RTOS_CONFIG_USE_DIAG != 1
+#error "RTOS_CONFIG_USE_DIAG must be 0 or 1"
+#endif
+#if RTOS_CONFIG_USE_DIAG
+#if RTOS_CONFIG_DIAG_CAPACITY < 1 || RTOS_CONFIG_DIAG_CAPACITY > 256
+#error "Diagnostic capacity must be 1..256 records"
+#endif
+#if RTOS_CONFIG_DIAG_CLOCK == RTOS_DIAG_CLOCK_DWT
+#if !RTOS_CONFIG_USE_PERF_MONITOR || !RTOS_CONFIG_PERF_USE_DWT
+#error "DWT diagnostics require an initialized performance counter"
+#endif
+#elif RTOS_CONFIG_DIAG_CLOCK == RTOS_DIAG_CLOCK_CCOUNT
+#if !defined(__XTENSA__)
+#error "CCOUNT is specific to Xtensa"
+#endif
+#elif RTOS_CONFIG_DIAG_CLOCK == RTOS_DIAG_CLOCK_BSP
+#if !defined(RTOS_CONFIG_DIAG_HZ) || RTOS_CONFIG_DIAG_HZ < 1 || RTOS_CONFIG_DIAG_HZ > UINT32_MAX
+#error "BSP diagnostics require RTOS_CONFIG_DIAG_HZ and rtos_diag_counter()"
+#endif
+#elif RTOS_CONFIG_DIAG_CLOCK != RTOS_DIAG_CLOCK_TICK
+#error "Unknown diagnostic counter"
+#endif
 #endif
 
 /** @brief 性能监视器任务注册表容量(>= RTOS_CONFIG_MAX_TASKS)。
@@ -288,12 +362,18 @@
  *         在每次 FromISR 调用时捕获。本断言仅在 RTOS_CONFIG_ASSERT_ENABLED
  *         时生效(发布版零开销), 在允许 ISR 调用的 API 入口检查。 */
 #if RTOS_CONFIG_ASSERT_ENABLED
+#if RTOS_PORT_ESP
+/* ESP 只在不可嵌套的端口分派器内执行 IRQ 回调。 */
+#define RTOS_ASSERT_ISR_STATE_OK(in_isr) \
+    RTOS_ASSERT(((in_isr) == RTOS_FALSE) || (rtos_port_get_interrupt_mask() != 0U))
+#else
 /** @brief 使用入口处已读取的 ISR 状态，保留完整的系统调用优先级检查。
  *  @param in_isr 当前执行上下文是否为 ISR；调用者必须传入已求值的状态。
  */
 #define RTOS_ASSERT_ISR_STATE_OK(in_isr)                                                  \
     RTOS_ASSERT(((in_isr) == RTOS_FALSE) ||                                              \
                 (rtos_port_isr_priority() >= RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY))
+#endif
 #define RTOS_ASSERT_ISR_OK() RTOS_ASSERT_ISR_STATE_OK(RTOS_PORT_IN_ISR())
 #else
 #define RTOS_ASSERT_ISR_STATE_OK(in_isr) ((void)0)
@@ -369,17 +449,33 @@
 
 /* ============================== 对齐与临界区 ============================== */
 
-/** @brief 栈按 8 字节对齐(Cortex-M EABI 要求 8 字节栈对齐)。 */
+/** @brief 任务栈顶按 ABI 对齐。栈容量按 32 位字计。 */
+#if RTOS_PORT_ESP
+#define RTOS_CONFIG_STACK_ALIGNMENT (16U)
+#ifndef RTOS_CONFIG_ESP_ISR_STACK_WORDS
+#define RTOS_CONFIG_ESP_ISR_STACK_WORDS (512U)
+#endif
+#if (RTOS_CONFIG_ESP_ISR_STACK_WORDS < 256U) || (RTOS_CONFIG_ESP_ISR_STACK_WORDS % 4U)
+#error "ESP interrupt stack needs at least 256 words and 16-byte alignment"
+#endif
+#else
 #define RTOS_CONFIG_STACK_ALIGNMENT (8U)
+#endif
 
 /** @brief M0、M0+、M23 只允许 0，使用 PRIMASK。主线端口默认使用 BASEPRI。 */
 #ifndef RTOS_CONFIG_USE_BASEPRI
-#define RTOS_CONFIG_USE_BASEPRI (!RTOS_PORT_BASELINE)
+#define RTOS_CONFIG_USE_BASEPRI (!RTOS_PORT_BASELINE && !RTOS_PORT_ESP)
 #endif
 #if RTOS_PORT_BASELINE && RTOS_CONFIG_USE_BASEPRI
 #error "Baseline ports have no BASEPRI"
 #endif
 
+#if RTOS_PORT_ESP
+#if RTOS_CONFIG_USE_BASEPRI || RTOS_CONFIG_MPU_STACK_GUARD || RTOS_CONFIG_PERF_USE_DWT || \
+    RTOS_CONFIG_TICKLESS_IDLE || RTOS_CONFIG_USE_USB
+#error "ESP single-core ports require BASEPRI, MPU guard, DWT, tickless and USB disabled"
+#endif
+#else
 /** @brief 全工程设为目标设备的 __NVIC_PRIO_BITS，避免依赖器件头包含顺序。 */
 #ifndef RTOS_CONFIG_NVIC_PRIO_BITS
 #if RTOS_PORT_BASELINE
@@ -406,6 +502,7 @@
       ((1U << (8U - RTOS_CONFIG_NVIC_PRIO_BITS)) - 1U)) != 0)
 #error "Set a nonzero system call priority aligned to the implemented NVIC bits"
 #endif
+#endif /* !RTOS_PORT_ESP */
 #if RTOS_CONFIG_PERF_HOTPATH_STATS && !RTOS_CONFIG_USE_PERF_MONITOR
 #error "Hot-path statistics require the performance monitor"
 #endif

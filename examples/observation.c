@@ -1,6 +1,6 @@
 /**
  * @file observation.c
- * @brief Error-aware performance snapshots and a balanced critical section.
+ * @brief Task snapshots, incremental stack inspection and a balanced critical section.
  */
 #include "ai_examples.h"
 
@@ -20,6 +20,16 @@ rtos_status_t ai_example_observe_basic(rtos_perf_task_t *rows, uint32_t capacity
                                        uint32_t *written)
 {
     return rtos_perf_get_all_tasks_basic(rows, capacity, written);
+}
+
+rtos_status_t ai_example_scan_stack(uint32_t index, const rtos_perf_task_t *row,
+                                    uint32_t *cursor_words, uint32_t *free_bytes)
+{
+    if (row == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    return rtos_perf_scan_stack(index, row->task_id, 32U, cursor_words, free_bytes);
 }
 
 rtos_status_t ai_example_critical_exchange(volatile uint32_t *target, uint32_t value,

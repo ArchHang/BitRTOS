@@ -1,6 +1,6 @@
 # BitRTOS
 
-面向单核 Arm Cortex-M 微控制器的实时操作系统内核。使用 Arm GNU GCC 编译，可直接集成到已有的 MCU 工程。
+面向单核 MCU 的实时操作系统内核。提供 Arm Cortex-M、乐鑫 RV32 和 Xtensa 的 GCC 端口。双核 ESP 型号只使用一个应用核。
 
 [快速开始](docs/README.md#integration) · [移植选型](BitRTOS/Port/README.md) · [应用示例](examples/README.md) · [API 参考](docs/api.md#catalog) · [内部架构](docs/rtos_design.md)
 
@@ -13,17 +13,25 @@
 | [BitRTOS/](BitRTOS/README.md) | 内核源码、公共头文件、处理器端口和可选 USB 设备适配 |
 | [examples/](examples/README.md) | 任务、采样流水线、IPC、内存、定时器、监视和 USB 用法 |
 | [docs/](docs/README.md) | 开发与排障指南、API 参考、内部架构和离线手册 |
-| [tools/bitrtos.py](tools/bitrtos.py) | 在主机上查询契约、检查应用和核对随附示例，使用 Python 3.9 及以上版本的标准库 |
+| [tools/bitrtos.py](tools/bitrtos.py) | 查询契约、检查应用、分析诊断窗口和核对固件资源，使用 Python 3.9 及以上版本的标准库 |
 
 从仓库根目录运行 `python -B tools/bitrtos.py lookup rtos_queue_send` 可直接查看发送契约和示例行号。
+
+定位偶发延迟时，参照[窗口诊断指南](docs/README.md#diagnostic-window)开启诊断并导出一次采集。运行 `python -B tools/bitrtos.py diagnose capture.txt --budget-us 2000` 查看各阶段耗时和临界区入口，加 `--json` 可交给自动化工具读取。
 用 `python -B tools/bitrtos.py verify --strict` 核对参考资料与示例。工具无需加入固件构建，使用范围见[应用检查指南](docs/README.md#contract-checks)。
+
+检查数组容量后，可用 `python -B tools/bitrtos.py resources build/app.elf --budget examples/resources-f446re.json` 查看最终固件的 Flash、SRAM 和主要静态对象。其他芯片按实际链接布局调整预算。基线比较、无堆检查和 GCC 单帧限制见[资源检查指南](docs/README.md#resource-checks)。
 
 ## 从旧版升级
 
-**请使用同一套头文件和配置，全量重编内核、应用及依赖内核类型的库。** 等待节点与 TCB 的布局已变，旧版二进制不能混用。关闭 `RTOS_CONFIG_SEM_WAIT_BITMAP` 还会改变信号量及内嵌信号量的对象布局。
+**升级时请全量重编内核、应用及依赖内核类型的库。** 任务控制块和事件组的内部字段发生变化，即使结构体大小相同，也不能混用新旧目标文件。各编译单元须使用相同版本的头文件和配置。改变 `RTOS_CONFIG_SEM_WAIT_BITMAP` 还会影响信号量及内嵌信号量的对象布局。
 
 - 移植时移除旧的端口生成步骤，直接选择[目标内核的完整 port.c](BitRTOS/Port/README.md)。替换旧副本后检查异常向量，避免同一个端口编译两次。
-- 原开发指南与 AI 文档已合并到[开发手册](docs/README.md)和[API 参考](docs/api.md)。自动化脚本读取 [docs/api_index.json](docs/api_index.json)，注意符号的配置要求和调用角色。
+- 使用固定源文件清单的工程应同步 `Core/Inc/rtos_diag.h` 和 `Services/rtos_diag.c`。诊断默认关闭。开启时所有编译单元统一设置 `RTOS_CONFIG_USE_DIAG=1`，再按目标选择时钟。
+- 原有等待接口继续可用。多步操作需要共享一次超时预算时，用 [rtos_deadline_after](docs/api.md#api-rtos_deadline_after) 创建截止时间，传给支持该参数的 `*_until` 接口。
+- 任务会删除和重建时，异步请求可保存[任务句柄](docs/api.md#api-rtos_task_handle_create_static)。回调携带原请求的句柄，收到 `RTOS_ERR_DELETED` 后按过期请求处理。
+- 周期监控可用 [rtos_perf_scan_stack](docs/api.md#api-rtos_perf_scan_stack) 限制每次扫描的字数。读取 CPU 和栈统计时先核对有效位。
+- 使用自动化脚本时一起更新 `tools/`、[API 参考](docs/api.md)、[契约索引](docs/api_index.json)和示例，避免混用不同版本的规则与声明。
 
 ## 接入已有工程
 
@@ -53,10 +61,12 @@ git clone --depth 1 https://github.com/ArchHang/BitRTOS.git
 并统一使用 `-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard`。
 M0、M0+、M3、M4、M7、M23、M33 及对应浮点选项见[完整端口表](BitRTOS/Port/README.md)。
 
+ESP32-C2/C3/C6/H2 选择 [ESP_RV32](BitRTOS/Port/GCC/ESP_RV32/port.c)，ESP32/S2/S3 选择 [ESP_XTENSA](BitRTOS/Port/GCC/ESP_XTENSA/port.c)。按 [ESP 裸机接入清单](BitRTOS/Port/README.md#esp)配置目标宏、ABI、向量和时基。后文的 NVIC、SVC、PendSV 和 SysTick 设置只适用于 Cortex-M。
+
 ### 2. 配置时钟与中断
 
 - 在 [rtos_config.h](BitRTOS/Core/Inc/rtos_config.h) 中选取配置。所有单元使用一致的配置、浮点 ABI 和中断优先级位数，修改后全量重编。
-- 板级代码在启动前更新 `SystemCoreClock`，设置 PendSV 和 SysTick 为最低优先级，主线内核的 SVC 建议设为最高可配置优先级。
+- 启动前更新 `SystemCoreClock`。ESP 由端口安装向量和时基，外设中断交给 [`rtos_esp_irq_handler`](docs/api.md#api-rtos_esp_irq_handler)。Cortex-M 将 PendSV 和 SysTick 设为最低优先级，主线内核的 SVC 建议设为最高可配置优先级。
 - 连接 PendSV、SysTick 及所选端口需要的 SVC。PendSV 与 SVC 直接映射到端口入口，或用汇编尾跳保留异常现场。与 HAL 共用 SysTick 时，核对[节拍归属](docs/README.md#检查异常向量和-tick-的所有者)。
 
 ### 3. 启动任务

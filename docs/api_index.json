@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "contract_version": 1,
-  "contract_count": 64,
-  "reference_sha256": "f1594634ee1bce1f836d1ba93064b843507e8d51fc798515ee98ed9ddac6a252",
+  "contract_count": 137,
+  "reference_sha256": "4b88fab63dae6282c84f5fc6663617bb9f151190674a5068a4a0a6dcc446a269",
   "primary_scope": "all callable declarations/header inlines/function-like macros and declared external variables in BitRTOS/Core/Inc/*.h; all conditional branches scanned",
   "supplemental_scope": "documented CherryUSB bridge/callback symbols only; not the complete third-party API",
   "semantic_review": "manual source review is required; declaration matching does not prove contract semantics",
@@ -16,6 +16,9 @@
       "kind": "function",
       "signature": "const char *rtos_get_version(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "observe"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -136,6 +139,12 @@
         {
           "name": "RTOS_ASSERT_ISR_STATE_OK",
           "kind": "macro",
+          "signature": "#define RTOS_ASSERT_ISR_STATE_OK(in_isr) RTOS_ASSERT(((in_isr) == RTOS_FALSE) || (rtos_port_get_interrupt_mask() != 0U))",
+          "parameters": "in_isr"
+        },
+        {
+          "name": "RTOS_ASSERT_ISR_STATE_OK",
+          "kind": "macro",
           "signature": "#define RTOS_ASSERT_ISR_STATE_OK(in_isr) RTOS_ASSERT(((in_isr) == RTOS_FALSE) ||                                                               (rtos_port_isr_priority() >= RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY))",
           "parameters": "in_isr"
         },
@@ -144,6 +153,159 @@
           "kind": "macro",
           "signature": "#define RTOS_ASSERT_ISR_STATE_OK(in_isr) ((void)0)",
           "parameters": "in_isr"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_counter",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": null,
+      "anchor": "api-rtos_diag_counter",
+      "classification": "bsp",
+      "signature": "uint32_t rtos_diag_counter(void);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "provided_by": "BSP when RTOS_CONFIG_DIAG_CLOCK=RTOS_DIAG_CLOCK_BSP",
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_counter",
+          "kind": "function",
+          "signature": "uint32_t rtos_diag_counter(void);",
+          "parameters": "void"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_mark",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_mark",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_diag_mark(uint16_t flow, uint32_t sequence, rtos_diag_stage_t stage, rtos_status_t status);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_mark",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_diag_mark(uint16_t flow, uint32_t sequence, rtos_diag_stage_t stage, rtos_status_t status);",
+          "parameters": "uint16_t flow, uint32_t sequence, rtos_diag_stage_t stage,\n                             rtos_status_t status"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_read",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_read",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_diag_read(uint32_t session, uint32_t index, rtos_diag_event_t *event);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_read",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_diag_read(uint32_t session, uint32_t index, rtos_diag_event_t *event);",
+          "parameters": "uint32_t session, uint32_t index, rtos_diag_event_t *event"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_snapshot",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_snapshot",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_diag_snapshot(rtos_diag_report_t *report);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_snapshot",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_diag_snapshot(rtos_diag_report_t *report);",
+          "parameters": "rtos_diag_report_t *report"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_start",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_start",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_diag_start(uint32_t limit);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_start",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_diag_start(uint32_t limit);",
+          "parameters": "uint32_t limit"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_stop",
+      "header": "BitRTOS/Core/Inc/rtos_diag.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_stop",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_diag_stop(void);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_stop",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_diag_stop(void);",
+          "parameters": "void"
         }
       ]
     },
@@ -197,6 +359,9 @@
       "classification": "public",
       "signature": "rtos_event_bits_t rtos_event_get(const rtos_event_t *event);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -276,6 +441,32 @@
       ]
     },
     {
+      "name": "rtos_event_wait_until",
+      "header": "BitRTOS/Core/Inc/rtos_event.h",
+      "implementation": "BitRTOS/IPC/rtos_event.c",
+      "anchor": "api-rtos_event_wait_until",
+      "classification": "public",
+      "kind": "function",
+      "signature": "rtos_event_bits_t rtos_event_wait_until(rtos_event_t *event, rtos_event_bits_t bits, uint32_t mode, rtos_deadline_t deadline);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_event_wait_until",
+          "kind": "function",
+          "signature": "rtos_event_bits_t rtos_event_wait_until(rtos_event_t *event, rtos_event_bits_t bits, uint32_t mode, rtos_deadline_t deadline);",
+          "parameters": "rtos_event_t *event, rtos_event_bits_t bits,\n                                       uint32_t mode, rtos_deadline_t deadline"
+        }
+      ]
+    },
+    {
       "name": "rtos_heap_alloc",
       "header": "BitRTOS/Core/Inc/rtos_heap.h",
       "implementation": "BitRTOS/Memory/rtos_heap.c",
@@ -334,6 +525,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_alloc_count(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "requires": [
         "RTOS_CONFIG_USE_HEAP=1"
       ],
@@ -355,6 +549,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_free(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "requires": [
         "RTOS_CONFIG_USE_HEAP=1"
       ],
@@ -376,6 +573,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_heap_get_free_count(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "requires": [
         "RTOS_CONFIG_USE_HEAP=1"
       ],
@@ -489,6 +689,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_mempool_get_free(const rtos_mempool_t *pool);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -517,6 +720,16 @@
         "units": {
           "block_size": "bytes",
           "block_count": "items"
+        },
+        "storage": {
+          "buffer": "base",
+          "count": "block_count",
+          "element": "block_size",
+          "align": 4
+        },
+        "bounds": {
+          "block_size": "positive",
+          "block_count": "positive"
         }
       },
       "scope": "primary-header",
@@ -547,6 +760,16 @@
         "units": {
           "block_size": "bytes",
           "block_count": "items"
+        },
+        "storage": {
+          "buffer": "base",
+          "count": "block_count",
+          "element": "block_size",
+          "align": 4
+        },
+        "bounds": {
+          "block_size": "positive",
+          "block_count": "positive"
         }
       },
       "scope": "primary-header",
@@ -652,6 +875,32 @@
       ]
     },
     {
+      "name": "rtos_mutex_take_until",
+      "header": "BitRTOS/Core/Inc/rtos_mutex.h",
+      "implementation": "BitRTOS/IPC/rtos_mutex.c",
+      "anchor": "api-rtos_mutex_take_until",
+      "classification": "public",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_mutex_take_until(rtos_mutex_t *mutex, rtos_deadline_t deadline);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_mutex_take_until",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_mutex_take_until(rtos_mutex_t *mutex, rtos_deadline_t deadline);",
+          "parameters": "rtos_mutex_t *mutex, rtos_deadline_t deadline"
+        }
+      ]
+    },
+    {
       "name": "rtos_perf_cycles_to_us",
       "header": "BitRTOS/Core/Inc/rtos_perf.h",
       "implementation": "BitRTOS/Services/rtos_perf.c",
@@ -691,6 +940,15 @@
         "#define rtos_perf_get_all_tasks(a, m, c) ((void)(a), (void)(m), (void)(c), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "units": {
+          "max_count": "items"
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -719,6 +977,15 @@
         "#define rtos_perf_get_all_tasks_basic(a, m, c) ((void)(a), (void)(m), (void)(c), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "units": {
+          "max_count": "items"
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -747,6 +1014,13 @@
         "#define rtos_perf_get_cpu_usage() (0U)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1",
+        "RTOS_CONFIG_PERF_HOTPATH_STATS=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -803,6 +1077,12 @@
         "#define rtos_perf_get_memory(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -831,6 +1111,13 @@
         "#define rtos_perf_get_switch_rate() (0U)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1",
+        "RTOS_CONFIG_PERF_HOTPATH_STATS=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -859,6 +1146,12 @@
         "#define rtos_perf_get_system(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -887,6 +1180,12 @@
         "#define rtos_perf_get_task(t, s) ((void)(t), (void)(s), (rtos_status_t)RTOS_ERR_PARAM)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1139,6 +1438,12 @@
         "#define rtos_perf_reset() ((void)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1152,6 +1457,44 @@
           "kind": "function",
           "signature": "void rtos_perf_reset(void);",
           "parameters": "void"
+        }
+      ]
+    },
+    {
+      "name": "rtos_perf_scan_stack",
+      "header": "BitRTOS/Core/Inc/rtos_perf.h",
+      "implementation": "BitRTOS/Services/rtos_perf.c",
+      "anchor": "api-rtos_perf_scan_stack",
+      "classification": "application",
+      "signature": "rtos_status_t rtos_perf_scan_stack(uint32_t index, uint32_t task_id, uint32_t budget_words, uint32_t *cursor_words, uint32_t *free_bytes);",
+      "kind": "function",
+      "variants": [
+        "#define rtos_perf_scan_stack(i, t, b, c, f) ((void)(i), (void)(t), (void)(b), (void)(c), (void)(f), (rtos_status_t)RTOS_ERR_PARAM)"
+      ],
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true,
+        "units": {
+          "budget_words": "words32"
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_PERF_MONITOR=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_perf_scan_stack",
+          "kind": "macro",
+          "signature": "#define rtos_perf_scan_stack(i, t, b, c, f) ((void)(i), (void)(t), (void)(b), (void)(c), (void)(f), (rtos_status_t)RTOS_ERR_PARAM)",
+          "parameters": "i, t, b, c, f"
+        },
+        {
+          "name": "rtos_perf_scan_stack",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_perf_scan_stack(uint32_t index, uint32_t task_id, uint32_t budget_words, uint32_t *cursor_words, uint32_t *free_bytes);",
+          "parameters": "uint32_t index, uint32_t task_id, uint32_t budget_words,\n                                   uint32_t *cursor_words, uint32_t *free_bytes"
         }
       ]
     },
@@ -1263,6 +1606,12 @@
         {
           "name": "RTOS_PORT_ENTER_CRITICAL",
           "kind": "macro",
+          "signature": "#define RTOS_PORT_ENTER_CRITICAL() ((void)rtos_diag_lock(RTOS_DIAG_FILE, __LINE__, RTOS_FALSE))",
+          "parameters": ""
+        },
+        {
+          "name": "RTOS_PORT_ENTER_CRITICAL",
+          "kind": "macro",
           "signature": "#define RTOS_PORT_ENTER_CRITICAL() rtos_port_enter_critical()",
           "parameters": ""
         }
@@ -1279,6 +1628,12 @@
       "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
+        {
+          "name": "RTOS_PORT_ENTER_LOCAL_CRITICAL",
+          "kind": "macro",
+          "signature": "#define RTOS_PORT_ENTER_LOCAL_CRITICAL() rtos_diag_lock(RTOS_DIAG_FILE, __LINE__, RTOS_TRUE)",
+          "parameters": ""
+        },
         {
           "name": "RTOS_PORT_ENTER_LOCAL_CRITICAL",
           "kind": "macro",
@@ -1301,6 +1656,12 @@
         {
           "name": "RTOS_PORT_EXIT_CRITICAL",
           "kind": "macro",
+          "signature": "#define RTOS_PORT_EXIT_CRITICAL() rtos_diag_unlock(0U, RTOS_FALSE)",
+          "parameters": ""
+        },
+        {
+          "name": "RTOS_PORT_EXIT_CRITICAL",
+          "kind": "macro",
           "signature": "#define RTOS_PORT_EXIT_CRITICAL() rtos_port_exit_critical()",
           "parameters": ""
         }
@@ -1317,6 +1678,12 @@
       "document": "docs/api.md",
       "scope": "primary-header",
       "source_forms": [
+        {
+          "name": "RTOS_PORT_EXIT_LOCAL_CRITICAL",
+          "kind": "macro",
+          "signature": "#define RTOS_PORT_EXIT_LOCAL_CRITICAL(mask) rtos_diag_unlock((mask), RTOS_TRUE)",
+          "parameters": "mask"
+        },
         {
           "name": "RTOS_PORT_EXIT_LOCAL_CRITICAL",
           "kind": "macro",
@@ -1361,6 +1728,69 @@
           "kind": "variable",
           "signature": "extern uint32_t SystemCoreClock;",
           "parameters": ""
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_lock",
+      "header": "BitRTOS/Core/Inc/rtos_port.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_lock",
+      "classification": "port_internal",
+      "signature": "uint32_t rtos_diag_lock(const char *file, uint32_t line, rtos_bool_t local);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_lock",
+          "kind": "function",
+          "signature": "uint32_t rtos_diag_lock(const char *file, uint32_t line, rtos_bool_t local);",
+          "parameters": "const char *file, uint32_t line, rtos_bool_t local"
+        }
+      ]
+    },
+    {
+      "name": "rtos_diag_unlock",
+      "header": "BitRTOS/Core/Inc/rtos_port.h",
+      "implementation": "BitRTOS/Services/rtos_diag.c",
+      "anchor": "api-rtos_diag_unlock",
+      "classification": "port_internal",
+      "signature": "void rtos_diag_unlock(uint32_t saved, rtos_bool_t local);",
+      "kind": "function",
+      "document": "docs/api.md",
+      "requires": [
+        "RTOS_CONFIG_USE_DIAG=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_diag_unlock",
+          "kind": "function",
+          "signature": "void rtos_diag_unlock(uint32_t saved, rtos_bool_t local);",
+          "parameters": "uint32_t saved, rtos_bool_t local"
+        }
+      ]
+    },
+    {
+      "name": "rtos_esp_irq_handler",
+      "header": "BitRTOS/Core/Inc/rtos_port.h",
+      "implementation": "BitRTOS/Port/GCC/ESP_RV32/port.c",
+      "anchor": "api-rtos_esp_irq_handler",
+      "classification": "weak_hook",
+      "kind": "function",
+      "signature": "void rtos_esp_irq_handler(uint32_t line);",
+      "document": "docs/api.md",
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_esp_irq_handler",
+          "kind": "function",
+          "signature": "void rtos_esp_irq_handler(uint32_t line);",
+          "parameters": "uint32_t line"
         }
       ]
     },
@@ -1792,6 +2222,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_queue_get_count(const rtos_queue_t *queue);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1810,6 +2243,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_queue_get_free(const rtos_queue_t *queue);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -1838,6 +2274,15 @@
         "units": {
           "item_size": "bytes",
           "capacity": "items"
+        },
+        "storage": {
+          "buffer": "storage",
+          "count": "capacity",
+          "element": "item_size"
+        },
+        "bounds": {
+          "item_size": "positive",
+          "capacity": "positive"
         }
       },
       "scope": "primary-header",
@@ -1877,6 +2322,33 @@
       ]
     },
     {
+      "name": "rtos_queue_recv_until",
+      "header": "BitRTOS/Core/Inc/rtos_queue.h",
+      "implementation": "BitRTOS/IPC/rtos_queue.c",
+      "anchor": "api-rtos_queue_recv_until",
+      "classification": "public",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_queue_recv_until(rtos_queue_t *queue, void *item, rtos_deadline_t deadline);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        },
+        "transfer": "receive_copy"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_queue_recv_until",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_queue_recv_until(rtos_queue_t *queue, void *item, rtos_deadline_t deadline);",
+          "parameters": "rtos_queue_t *queue, void *item, rtos_deadline_t deadline"
+        }
+      ]
+    },
+    {
       "name": "rtos_queue_send",
       "header": "BitRTOS/Core/Inc/rtos_queue.h",
       "implementation": "BitRTOS/IPC/rtos_queue.c",
@@ -1899,6 +2371,111 @@
           "kind": "function",
           "signature": "rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout, rtos_bool_t to_front);",
           "parameters": "rtos_queue_t *queue, const void *item, rtos_tick_t timeout,\n                              rtos_bool_t to_front"
+        }
+      ]
+    },
+    {
+      "name": "rtos_queue_send_until",
+      "header": "BitRTOS/Core/Inc/rtos_queue.h",
+      "implementation": "BitRTOS/IPC/rtos_queue.c",
+      "anchor": "api-rtos_queue_send_until",
+      "classification": "public",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_queue_send_until(rtos_queue_t *queue, const void *item, rtos_deadline_t deadline, rtos_bool_t to_front);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        },
+        "transfer": "copy_item"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_queue_send_until",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_queue_send_until(rtos_queue_t *queue, const void *item, rtos_deadline_t deadline, rtos_bool_t to_front);",
+          "parameters": "rtos_queue_t *queue, const void *item,\n                                    rtos_deadline_t deadline, rtos_bool_t to_front"
+        }
+      ]
+    },
+    {
+      "name": "rtos_deadline_after",
+      "header": "BitRTOS/Core/Inc/rtos_sched.h",
+      "implementation": "BitRTOS/Core/Inc/rtos_sched.h",
+      "anchor": "api-rtos_deadline_after",
+      "classification": "application",
+      "kind": "inline",
+      "signature": "static inline rtos_deadline_t rtos_deadline_after(rtos_tick_t timeout)",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "units": {
+          "timeout": "ticks"
+        },
+        "bounds": {
+          "timeout": "budget"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_deadline_after",
+          "kind": "inline",
+          "signature": "static inline rtos_deadline_t rtos_deadline_after(rtos_tick_t timeout)",
+          "parameters": "rtos_tick_t timeout"
+        }
+      ]
+    },
+    {
+      "name": "rtos_deadline_at",
+      "header": "BitRTOS/Core/Inc/rtos_sched.h",
+      "implementation": "BitRTOS/Core/Inc/rtos_sched.h",
+      "anchor": "api-rtos_deadline_at",
+      "classification": "application",
+      "kind": "inline",
+      "signature": "static inline rtos_deadline_t rtos_deadline_at(rtos_tick_t tick)",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "units": {
+          "tick": "absolute_tick"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_deadline_at",
+          "kind": "inline",
+          "signature": "static inline rtos_deadline_t rtos_deadline_at(rtos_tick_t tick)",
+          "parameters": "rtos_tick_t tick"
+        }
+      ]
+    },
+    {
+      "name": "rtos_deadline_remaining",
+      "header": "BitRTOS/Core/Inc/rtos_sched.h",
+      "implementation": "BitRTOS/Core/Inc/rtos_sched.h",
+      "anchor": "api-rtos_deadline_remaining",
+      "classification": "application",
+      "kind": "inline",
+      "signature": "static inline rtos_tick_t rtos_deadline_remaining(rtos_deadline_t deadline)",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "units": {
+          "deadline": "deadline"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_deadline_remaining",
+          "kind": "inline",
+          "signature": "static inline rtos_tick_t rtos_deadline_remaining(rtos_deadline_t deadline)",
+          "parameters": "rtos_deadline_t deadline"
         }
       ]
     },
@@ -1987,6 +2564,9 @@
       "kind": "function",
       "signature": "rtos_sched_state_t rtos_sched_get_state(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "observe"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2006,6 +2586,9 @@
       "kind": "function",
       "signature": "rtos_tick_t rtos_sched_get_tick_count(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "observe"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2222,6 +2805,9 @@
       "classification": "public",
       "signature": "uint32_t rtos_sem_get_count(const rtos_sem_t *sem);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2263,7 +2849,15 @@
       "document": "docs/api.md",
       "contract": {
         "irq": "syscall",
-        "check_result": true
+        "check_result": true,
+        "units": {
+          "init_cnt": "items",
+          "max_cnt": "items"
+        },
+        "bounds": {
+          "max_cnt": "positive",
+          "init_cnt": "at_most_max_cnt"
+        }
       },
       "scope": "primary-header",
       "source_forms": [
@@ -2297,6 +2891,32 @@
           "kind": "function",
           "signature": "rtos_status_t rtos_sem_take(rtos_sem_t *sem, rtos_tick_t timeout);",
           "parameters": "rtos_sem_t *sem, rtos_tick_t timeout"
+        }
+      ]
+    },
+    {
+      "name": "rtos_sem_take_until",
+      "header": "BitRTOS/Core/Inc/rtos_sem.h",
+      "implementation": "BitRTOS/IPC/rtos_sem.c",
+      "anchor": "api-rtos_sem_take_until",
+      "classification": "public",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_sem_take_until(rtos_sem_t *sem, rtos_deadline_t deadline);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_sem_take_until",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_sem_take_until(rtos_sem_t *sem, rtos_deadline_t deadline);",
+          "parameters": "rtos_sem_t *sem, rtos_deadline_t deadline"
         }
       ]
     },
@@ -2416,6 +3036,10 @@
         ],
         "units": {
           "stack_size": "words32"
+        },
+        "bounds": {
+          "stack_size": "stack_words",
+          "priority": "priority"
         }
       },
       "requires": [
@@ -2451,6 +3075,15 @@
         ],
         "units": {
           "stack_size": "words32"
+        },
+        "bounds": {
+          "stack_size": "stack_words",
+          "priority": "priority"
+        },
+        "storage": {
+          "buffer": "stack_buf",
+          "count": "stack_size",
+          "element": 4
         }
       },
       "scope": "primary-header",
@@ -2567,6 +3200,9 @@
       "kind": "function",
       "signature": "rtos_tcb_t *rtos_task_get_current(void);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2574,6 +3210,28 @@
           "kind": "function",
           "signature": "rtos_tcb_t *rtos_task_get_current(void);",
           "parameters": "void"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_get_handle",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_get_handle",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_get_handle(const rtos_tcb_t *task, rtos_task_handle_t *handle_out);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_get_handle",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_get_handle(const rtos_tcb_t *task, rtos_task_handle_t *handle_out);",
+          "parameters": "const rtos_tcb_t *task, rtos_task_handle_t *handle_out"
         }
       ]
     },
@@ -2609,6 +3267,9 @@
       "kind": "function",
       "signature": "rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb);",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -2616,6 +3277,220 @@
           "kind": "function",
           "signature": "rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb);",
           "parameters": "const rtos_tcb_t *tcb"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_create",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_create",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_create(rtos_task_handle_t *handle_out, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true,
+        "retain": [
+          "arg"
+        ],
+        "units": {
+          "stack_size": "words32"
+        },
+        "bounds": {
+          "stack_size": "stack_words",
+          "priority": "priority"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_DYNAMIC_TASKS=1",
+        "RTOS_CONFIG_USE_HEAP=1"
+      ],
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_create",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_create(rtos_task_handle_t *handle_out, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
+          "parameters": "rtos_task_handle_t *handle_out, uint32_t stack_size,\n                                      rtos_task_func_t entry, void *arg, rtos_prio_t priority,\n                                      const char *name"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_create_static",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_create_static",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_create_static(rtos_task_handle_t *handle_out, rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "check_result": true,
+        "retain": [
+          "tcb",
+          "stack_buf",
+          "arg"
+        ],
+        "units": {
+          "stack_size": "words32"
+        },
+        "bounds": {
+          "stack_size": "stack_words",
+          "priority": "priority"
+        },
+        "storage": {
+          "buffer": "stack_buf",
+          "count": "stack_size",
+          "element": 4
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_create_static",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_create_static(rtos_task_handle_t *handle_out, rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);",
+          "parameters": "rtos_task_handle_t *handle_out, rtos_tcb_t *tcb,\n                                             rtos_stack_t *stack_buf, uint32_t stack_size,\n                                             rtos_task_func_t entry, void *arg,\n                                             rtos_prio_t priority, const char *name"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_delete",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_delete",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_delete(rtos_task_handle_t handle);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "self": "handle"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_delete",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_delete(rtos_task_handle_t handle);",
+          "parameters": "rtos_task_handle_t handle"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_get_priority",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_get_priority",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_get_priority(rtos_task_handle_t handle, rtos_prio_t *priority_out);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_get_priority",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_get_priority(rtos_task_handle_t handle, rtos_prio_t *priority_out);",
+          "parameters": "rtos_task_handle_t handle, rtos_prio_t *priority_out"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_notify",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_notify",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_notify(rtos_task_handle_t handle, uint32_t value, rtos_notify_type_t type);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_notify",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_notify(rtos_task_handle_t handle, uint32_t value, rtos_notify_type_t type);",
+          "parameters": "rtos_task_handle_t handle, uint32_t value,\n                                      rtos_notify_type_t type"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_resume",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_resume",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_resume(rtos_task_handle_t handle);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_resume",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_resume(rtos_task_handle_t handle);",
+          "parameters": "rtos_task_handle_t handle"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_set_priority",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_set_priority",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_set_priority(rtos_task_handle_t handle, rtos_prio_t priority);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "bounds": {
+          "priority": "priority"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_set_priority",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_set_priority(rtos_task_handle_t handle, rtos_prio_t priority);",
+          "parameters": "rtos_task_handle_t handle, rtos_prio_t priority"
+        }
+      ]
+    },
+    {
+      "name": "rtos_task_handle_suspend",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_handle_suspend",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_handle_suspend(rtos_task_handle_t handle);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "other_task",
+        "self": "handle"
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_handle_suspend",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_handle_suspend(rtos_task_handle_t handle);",
+          "parameters": "rtos_task_handle_t handle"
         }
       ]
     },
@@ -2668,6 +3543,32 @@
       ]
     },
     {
+      "name": "rtos_task_notify_wait_until",
+      "header": "BitRTOS/Core/Inc/rtos_task.h",
+      "implementation": "BitRTOS/Core/Src/rtos_task.c",
+      "anchor": "api-rtos_task_notify_wait_until",
+      "classification": "application",
+      "kind": "function",
+      "signature": "rtos_status_t rtos_task_notify_wait_until(rtos_deadline_t deadline, uint32_t *recv_value);",
+      "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "deadline",
+        "units": {
+          "deadline": "deadline"
+        }
+      },
+      "scope": "primary-header",
+      "source_forms": [
+        {
+          "name": "rtos_task_notify_wait_until",
+          "kind": "function",
+          "signature": "rtos_status_t rtos_task_notify_wait_until(rtos_deadline_t deadline, uint32_t *recv_value);",
+          "parameters": "rtos_deadline_t deadline, uint32_t *recv_value"
+        }
+      ]
+    },
+    {
       "name": "rtos_task_resume",
       "header": "BitRTOS/Core/Inc/rtos_task.h",
       "implementation": "BitRTOS/Core/Src/rtos_task.c",
@@ -2699,7 +3600,10 @@
       "signature": "rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio);",
       "document": "docs/api.md",
       "contract": {
-        "irq": "syscall"
+        "irq": "syscall",
+        "bounds": {
+          "prio": "priority"
+        }
       },
       "scope": "primary-header",
       "source_forms": [
@@ -2770,6 +3674,9 @@
         "wait": "timer_command",
         "units": {
           "period": "ticks"
+        },
+        "bounds": {
+          "period": "period"
         }
       },
       "scope": "primary-header",
@@ -2801,6 +3708,9 @@
         ],
         "units": {
           "period": "ticks"
+        },
+        "bounds": {
+          "period": "period"
         }
       },
       "scope": "primary-header",
@@ -3009,6 +3919,12 @@
         "#define rtos_usb_cdc_available(busid) ((uint32_t)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3037,6 +3953,12 @@
         "#define rtos_usb_cdc_flush_rx(busid) ((void)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3069,6 +3991,9 @@
         "irq": "forbidden",
         "check_result": true
       },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3097,6 +4022,12 @@
         "#define rtos_usb_cdc_is_connected(busid) ((bool)false)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3125,6 +4056,12 @@
         "#define rtos_usb_cdc_isr(busid) ((void)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "irq_entry"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3153,6 +4090,22 @@
         "#define rtos_usb_cdc_read(busid, b, l, t) ((int)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout_ms",
+        "units": {
+          "timeout_ms": "ms",
+          "len": "bytes"
+        },
+        "storage": {
+          "buffer": "buf",
+          "count": "len",
+          "element": 1
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3181,6 +4134,22 @@
         "#define rtos_usb_cdc_write(busid, d, l, t) ((int)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout_ms",
+        "units": {
+          "timeout_ms": "ms",
+          "len": "bytes"
+        },
+        "storage": {
+          "buffer": "data",
+          "count": "len",
+          "element": 1
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3209,6 +4178,12 @@
         "#define rtos_usb_free(ptr) ((void)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3237,6 +4212,23 @@
         "#define rtos_usb_hid_read(busid, b, l, t) ((int)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout_ms",
+        "units": {
+          "timeout_ms": "ms",
+          "len": "bytes"
+        },
+        "storage": {
+          "buffer": "buf",
+          "count": "len",
+          "element": 1
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1",
+        "RTOS_CONFIG_USB_USE_HID=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3265,6 +4257,23 @@
         "#define rtos_usb_hid_write(busid, d, l, t) ((int)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "forbidden",
+        "wait": "timeout_ms",
+        "units": {
+          "timeout_ms": "ms",
+          "len": "bytes"
+        },
+        "storage": {
+          "buffer": "data",
+          "count": "len",
+          "element": 1
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1",
+        "RTOS_CONFIG_USB_USE_HID=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3297,6 +4306,9 @@
         "irq": "forbidden",
         "check_result": true
       },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3325,6 +4337,12 @@
         "#define rtos_usb_irq_dispatch(irqn) ((void)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "irq_entry"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3353,6 +4371,15 @@
         "#define rtos_usb_malloc(size) ((void *)0)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "units": {
+          "size": "bytes"
+        }
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3378,6 +4405,16 @@
       "signature": "rtos_usb_mq_t *rtos_usb_mq_create(uint32_t max_msgs);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "units": {
+          "max_msgs": "items"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3397,6 +4434,12 @@
       "signature": "void rtos_usb_mq_delete(rtos_usb_mq_t *mq);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3423,6 +4466,9 @@
           "timeout": "ticks"
         }
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3449,6 +4495,9 @@
           "timeout": "ticks"
         }
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3471,6 +4520,13 @@
         "static inline void rtos_usb_msc_get_stats(uint8_t busid, uint32_t *reads, uint32_t *writes)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1",
+        "RTOS_CONFIG_USB_USE_MSC=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3506,6 +4562,9 @@
           "ms": "ms"
         }
       },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3531,6 +4590,13 @@
       "signature": "rtos_usb_mutex_t *rtos_usb_mutex_create(void);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3550,6 +4616,12 @@
       "signature": "void rtos_usb_mutex_delete(rtos_usb_mutex_t *mutex);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3572,6 +4644,9 @@
       "contract": {
         "irq": "forbidden"
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3595,6 +4670,9 @@
         "irq": "forbidden",
         "wait": "always"
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3617,6 +4695,16 @@
         "#define rtos_usb_register_isr(irqn, h, arg) ((rtos_status_t)RTOS_OK)"
       ],
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "arg"
+        ]
+      },
+      "effective_when": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3642,6 +4730,17 @@
       "signature": "rtos_usb_sem_t *rtos_usb_sem_create(uint32_t init_count, uint32_t max_count);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "units": {
+          "init_count": "items",
+          "max_count": "items"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3661,6 +4760,12 @@
       "signature": "void rtos_usb_sem_delete(rtos_usb_sem_t *sem);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3680,6 +4785,12 @@
       "signature": "rtos_status_t rtos_usb_sem_give(rtos_usb_sem_t *sem);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3699,6 +4810,12 @@
       "signature": "void rtos_usb_sem_reset(rtos_usb_sem_t *sem);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3725,6 +4842,9 @@
           "timeout": "ticks"
         }
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3745,8 +4865,18 @@
       "kind": "function",
       "document": "docs/api.md",
       "contract": {
-        "irq": "forbidden"
+        "irq": "forbidden",
+        "retain": [
+          "arg"
+        ],
+        "check_result": true,
+        "units": {
+          "stack_size": "words32"
+        }
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3769,6 +4899,9 @@
       "contract": {
         "irq": "forbidden"
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3791,6 +4924,9 @@
       "contract": {
         "irq": "forbidden"
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3815,6 +4951,9 @@
           "ms": "ms"
         }
       },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3834,6 +4973,20 @@
       "signature": "rtos_usb_timer_t *rtos_usb_timer_create(const char *name, uint32_t ms, rtos_timer_cb_t cb, void *arg, bool is_periodic);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "retain": [
+          "name",
+          "arg"
+        ],
+        "units": {
+          "ms": "ms"
+        }
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3853,6 +5006,13 @@
       "signature": "void rtos_usb_timer_delete(rtos_usb_timer_t *timer);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3872,6 +5032,14 @@
       "signature": "rtos_status_t rtos_usb_timer_delete_checked(rtos_usb_timer_t *timer);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command",
+        "check_result": true
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3891,6 +5059,13 @@
       "signature": "void rtos_usb_timer_start(rtos_usb_timer_t *timer);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3910,6 +5085,13 @@
       "signature": "void rtos_usb_timer_stop(rtos_usb_timer_t *timer);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "wait": "timer_command"
+      },
+      "requires": [
+        "RTOS_CONFIG_USE_USB=1"
+      ],
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3929,6 +5111,13 @@
       "signature": "rtos_status_t rtos_watchdog_check(rtos_watchdog_t *watchdog, uint32_t now);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "units": {
+          "now": "clock_units"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {
@@ -3949,7 +5138,15 @@
       "kind": "function",
       "document": "docs/api.md",
       "contract": {
-        "check_result": true
+        "irq": "syscall",
+        "check_result": true,
+        "units": {
+          "now": "clock_units",
+          "timeout": "clock_units"
+        },
+        "bounds": {
+          "timeout": "period"
+        }
       },
       "scope": "primary-header",
       "source_forms": [
@@ -3970,6 +5167,13 @@
       "signature": "rtos_status_t rtos_watchdog_progress(rtos_watchdog_t *watchdog, uint32_t now, uint32_t sequence);",
       "kind": "function",
       "document": "docs/api.md",
+      "contract": {
+        "irq": "syscall",
+        "check_result": true,
+        "units": {
+          "now": "clock_units"
+        }
+      },
       "scope": "primary-header",
       "source_forms": [
         {

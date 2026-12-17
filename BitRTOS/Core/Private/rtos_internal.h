@@ -30,10 +30,10 @@ uint32_t rtos_internal_port_lock_startup(void);
 void rtos_internal_port_unlock_startup(uint32_t previous);
 
 /**
- * @brief 校验并配置启动所需的 FPU 与 SysTick。
+ * @brief 校验并准备本端口的时基、异常入口及可选浮点环境。
  * @return RTOS_OK 表示配置成功。RTOS_ERR_PARAM 表示时钟与 Tick 周期超出硬件范围，
  *         端口寄存器与临界区状态保持原值。
- * @note 仅在启动 Thread 上下文中、屏蔽 SysTick 和 PendSV 后调用。
+ * @note 仅在启动线程持有端口启动锁时调用。
  */
 rtos_status_t rtos_internal_port_prepare_scheduler(void);
 
@@ -78,12 +78,6 @@ static inline rtos_status_t rtos_internal_block_permitted(void)
             (rtos_internal_port_can_block() != RTOS_FALSE)) ? RTOS_OK : RTOS_ERR_SCHED;
 }
 
-/**
- * @brief 分配任务 ID；由 rtos_sched.c 持有计数器。
- * @note  任务构造路径在临界区内调用，调度器初始化保留既有重置语义。
- */
-uint32_t rtos_internal_alloc_task_id(void);
-
 /** @brief Put the running task behind its peers and choose the highest ready task.
  *  @note Caller holds the critical section and has verified a running Thread task. */
 void rtos_internal_sched_yield(void);
@@ -95,7 +89,7 @@ rtos_bool_t rtos_internal_object_has_waiters(const void *obj);
 rtos_bool_t rtos_internal_task_is_live(const rtos_tcb_t *tcb);
 
 /** @brief Take a semaphore only while the protected generation equals the supplied value. */
-rtos_status_t rtos_internal_sem_take_guarded(rtos_sem_t *sem, rtos_tick_t timeout,
+rtos_status_t rtos_internal_sem_take_guarded(rtos_sem_t *sem, rtos_deadline_t deadline,
                                             const volatile uint32_t *generation,
                                             uint32_t expected_generation);
 
@@ -240,9 +234,11 @@ void rtos_internal_mutex_release_all(rtos_tcb_t *owner);
  * @brief 等待者优先级变化后, 重新评估其所在互斥锁持有者的继承优先级。
  * @details 见 rtos_mutex.c 的实现说明: 阻塞期间被改优先级的等待者, 必须让
  *          持有者的提升值同步更新, 否则优先级继承失效。
- * @note 调用方须持有内核临界区，且节点仍登记在互斥锁等待链。
+ * @param[in,out] waiter 仍在互斥等待链上的任务。
+ * @param[in] previous_priority 重排前的有效优先级。
+ * @note 调用方须持有内核临界区。
  */
-void rtos_internal_mutex_waiter_requeued(rtos_tcb_t *waiter);
+void rtos_internal_mutex_waiter_requeued(rtos_tcb_t *waiter, rtos_prio_t previous_priority);
 
 /**
  * @brief 互斥锁等待者离开等待链表后, 重新评估持有者的继承优先级。

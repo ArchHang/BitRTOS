@@ -5,6 +5,7 @@
 #include "ai_examples.h"
 
 static rtos_tcb_t worker;
+static rtos_task_handle_t worker_handle;
 static _Alignas(8) rtos_stack_t worker_stack[256];
 static volatile uint32_t latest_value;
 
@@ -27,14 +28,42 @@ rtos_status_t ai_example_prepare_worker(void)
 {
     /* Once only. Keep TCB and stack alive while the task can execute.
      * The name is copied by create and only needs to be valid during that call. */
-    return rtos_task_create_static(&worker, worker_stack, 256U, worker_entry,
-        NULL, 10U, "ai-worker");
+    return rtos_task_handle_create_static(&worker_handle, &worker, worker_stack, 256U,
+                                          worker_entry, NULL, 10U, "ai-worker");
 }
 
 rtos_status_t ai_example_notify_from_irq(uint32_t value)
 {
-    /* Caller must publish the worker only after create returned RTOS_OK. */
-    return rtos_task_notify(&worker, value, RTOS_NOTIFY_VALUE);
+    /* Enable the source after creation and keep this copy immutable while the IRQ is active. */
+    return rtos_task_handle_notify(worker_handle, value, RTOS_NOTIFY_VALUE);
+}
+
+rtos_status_t ai_example_forward_until(rtos_queue_t *input, rtos_queue_t *output,
+                                       uint32_t *pending, rtos_bool_t *has_pending,
+                                       rtos_deadline_t deadline)
+{
+    if (input == NULL || output == NULL || pending == NULL || has_pending == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    if (*has_pending == RTOS_FALSE) {
+        const rtos_status_t status = rtos_queue_recv_until(input, pending, deadline);
+
+        if (status != RTOS_OK) {
+            return status;
+        }
+
+        *has_pending = RTOS_TRUE;
+    }
+
+    /* A timeout in the second stage must leave the received value available for retry. */
+    const rtos_status_t status = rtos_queue_send_until(output, pending, deadline, RTOS_FALSE);
+
+    if (status == RTOS_OK) {
+        *has_pending = RTOS_FALSE;
+    }
+
+    return status;
 }
 
 rtos_status_t ai_example_request_exit(rtos_tcb_t *task)

@@ -1,54 +1,17 @@
 /**
- * @file    rtos_perf.h
- * @brief   性能监视器接口
- *
- * @details 本模块提供类似计算机系统监视器的功能, 实时采集与查询 RTOS 关键
- *          性能指标, 设计原则:
- *
- *            1. 安全第一: 所有查询接口校验指针, 关键多字段读取在临界区内完成,
- *               不动态分配, 不暴露内核指针, 数组由调用方提供(无内部缓冲溢出)。
- *            2. 最小侵入: 热路径(上下文切换/Tick)只做"读计数器+累加"两三条
- *               指令; 重计算(CPU%/延迟统计)延迟到查询时进行。
- *            3. 零开销裁剪: RTOS_CONFIG_USE_PERF_MONITOR=0 时, 全部 API 与钩子
- *               编译为空, 不增加任何代码或 RAM。
- *            4. 精度可选: Cortex-M3/M4/M7 使用 DWT_CYCCNT(周期级, 推荐);
- *               M0/M0+ 回退到 Tick 计数(1ms 级)。
- *
- *          采集的指标:
- *            - CPU 使用率(总体, 单核)               → rtos_perf_get_cpu_usage
- *            - 各任务 CPU 占用与累计运行时间         → rtos_perf_get_task
- *            - 内存使用率(任务池 + 已注册内存池)     → rtos_perf_get_memory
- *            - 任务切换频率(次/秒)                  → rtos_perf_get_switch_rate
- *            - 调度延迟(平均/最大, PendSV 派发延迟)  → rtos_perf_get_system
- *            - 栈使用量(当前/高水位)                → rtos_perf_get_task
- *            - 系统运行时长(Uptime)                → rtos_perf_get_system
- *
- *          测量原理:
- *            - 运行时间: 每次 PendSV 上下文切换时, 累加 prev 任务的运行周期数
- *              (now_cycle - last_switch_cycle)。32 位 DWT_CYCCNT @168MHz 约 25s
- *              回绕一次。差值仅在实际采样间隔短于一圈时可靠。
- *            - CPU 占用: 查询时取窗口[上次查询, 本次查询]内的总周期与空闲周期,
- *              cpu% = (total - idle) / total * 10000。窗口由查询节奏决定。
- *            - 调度延迟: rtos_port_context_switch 置 PENDSVSET 时记录周期,
- *              PendSV 实际执行 rtos_sched_context_switch 时计算差值, 更新
- *              max/sum/count。反映"高优先级中断唤醒任务后到任务实际运行"的延迟。
- *            - 切换频率: 查询窗口内总切换数 / 窗口秒数。
- *
- * @note    查询接口仅可在任务上下文调用(内部使用临界区)。快速接口
- *          rtos_perf_get_cpu_usage / rtos_perf_get_switch_rate 可在 ISR 调用,
- *          但返回的是上次窗口快照值。
- *          完整查询、重置及内存池注册操作会访问共享状态, 禁止优先级数值
- *          小于 RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY 的中断调用
- *          (默认 NVIC 优先级 0~4)。入口优先级断言用于捕获违约;
- *          关闭 RTOS_CONFIG_ASSERT_ENABLED 不放宽上下文及优先级契约。
+ * @file rtos_perf.h
+ * @brief 任务、栈和系统性能快照。完整查询要求任务上下文，快速查询可从 ISR 读取。
+ * @details 监视器与热路径计时分别裁剪。运行周期来自 DWT 或 Tick，32 位差值
+ *          只适用于短于一圈的窗口。切换延迟从最后一次请求计到调度提交。
  */
 #ifndef RTOS_PERF_H_
 #define RTOS_PERF_H_
 
 #include <stdint.h>
+
 #include "rtos_config.h"
+#include "rtos_mem.h"
 #include "rtos_types.h"
-#include "rtos_mem.h" /* rtos_mempool_t(用于 rtos_perf_register_pool 声明) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -110,7 +73,7 @@ typedef struct {
  * @details 包含任务对象池使用情况与用户注册的内存池聚合统计。
  */
 typedef struct {
-    uint32_t task_pool_capacity; /**< 任务池容量(= RTOS_CONFIG_MAX_TASKS)。 */
+    uint32_t task_pool_capacity; /**< 兼容字段，返回登记表配置基数，不是任务创建上限。 */
     uint32_t task_pool_used; /**< 任务池已用(已注册任务数)。 */
     uint32_t pool_total_bytes; /**< 已注册内存池总容量(字节)。 */
     uint32_t pool_used_bytes; /**< 已注册内存池已用(字节)。 */
@@ -130,7 +93,7 @@ typedef struct {
 rtos_status_t rtos_perf_init(void);
 
 /**
- * @brief 重置所有性能计数器(开始新的测量窗口)。
+ * @brief 开始新的测量窗口，关闭热统计后不更新窗口。
  * @details 不清除累计值(run_cycles/switch_count), 只重置窗口基准。
  *          累计值在任务创建时从 0 开始, 贯穿任务生命周期。
  *          启用热路径统计时，在当前采样时刻分割尚未结束的运行片段。
@@ -168,6 +131,20 @@ rtos_status_t rtos_perf_get_memory(rtos_perf_memory_t *stats);
  *        性能登记表外的存活任务仍返回身份、累计计数和栈，窗口 CPU 无效。
  */
 rtos_status_t rtos_perf_get_task(rtos_tcb_t *tcb, rtos_perf_task_t *stats);
+
+/**
+ * @brief 按字数预算分段估算已登记任务的剩余栈空间，仅限任务上下文。
+ * @param [in] index 基础快照的行号，登记表换位时需重新采样。
+ * @param [in] task_id 同一行的任务编号，不跨复位或编号整圈复用。
+ * @param [in] budget_words 单次最多检查的 32 位填充字数，必须大于零。
+ * @param [in,out] cursor_words 初值为零。仅 BUSY 时将更新值原样传回，成功时清零。
+ * @param [out] free_bytes 仅成功时写回扣除保护区的剩余字节，不得与游标重叠。
+ * @return OK 表示扫描完成，ERR_BUSY 表示未完成，ERR_DELETED 表示登记已变化，
+ *         ERR_ISR、ERR_NULL、ERR_PARAM 分别表示上下文、空指针或参数错误。
+ * @note 每段独立采样，任务随后可能使用已检查区域。需要一致快照时用完整查询。
+ */
+rtos_status_t rtos_perf_scan_stack(uint32_t index, uint32_t task_id, uint32_t budget_words,
+                                   uint32_t *cursor_words, uint32_t *free_bytes);
 
 /**
  * @brief 读取性能监视器当前登记的任务数。
@@ -271,6 +248,8 @@ void rtos_perf_on_scheduler_start(void);
 #define rtos_perf_reset() ((void)0)
 #define rtos_perf_get_system(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)
 #define rtos_perf_get_memory(s) ((void)(s), (rtos_status_t)RTOS_ERR_PARAM)
+#define rtos_perf_scan_stack(i, t, b, c, f) \
+    ((void)(i), (void)(t), (void)(b), (void)(c), (void)(f), (rtos_status_t)RTOS_ERR_PARAM)
 #define rtos_perf_get_task(t, s) ((void)(t), (void)(s), (rtos_status_t)RTOS_ERR_PARAM)
 #define rtos_perf_get_all_tasks(a, m, c)                                                           \
     ((void)(a), (void)(m), (void)(c), (rtos_status_t)RTOS_ERR_PARAM)

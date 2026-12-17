@@ -29,6 +29,15 @@ typedef uint32_t rtos_prio_t;
 /** @brief Tick 计数类型，32 位可支持约 49 天(1kHz)。 */
 typedef uint32_t rtos_tick_t;
 
+
+/**
+ * @brief 同一次操作共享的 Tick 预算，按值传递。只通过 rtos_deadline_after/at 构造。
+ * @note 起点与时长分开存储，绝对 Tick 为 UINT32_MAX 时仍可表示有限截止时间。
+ */
+typedef struct rtos_deadline {
+    rtos_tick_t start;
+    rtos_tick_t budget;
+} rtos_deadline_t;
 /** @brief 任务入口函数指针类型。 */
 typedef void (*rtos_task_func_t)(void *arg);
 

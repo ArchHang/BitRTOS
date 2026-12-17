@@ -42,6 +42,7 @@
 #include "rtos_mem.h"
 #include "rtos_heap.h"
 #include "rtos_perf.h"
+#include "rtos_diag.h"
 #include "rtos_usb.h"
 #include "rtos_watchdog.h"
 

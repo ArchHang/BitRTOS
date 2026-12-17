@@ -24,6 +24,19 @@ rtos_status_t ai_example_prepare_worker(void);
 rtos_status_t ai_example_notify_from_irq(uint32_t value);
 
 /**
+ * @brief Forward one word in thread context, retaining it on backpressure.
+ * @param input Live queue of uint32_t items.
+ * @param output Separate live queue of uint32_t items.
+ * @param pending Caller-owned word kept across retries.
+ * @param has_pending Caller-owned state, initially RTOS_FALSE. Serialize both fields.
+ * @param deadline Single budget for receive and send, passed by value.
+ * @return RTOS_OK after delivery, or the first failing queue status.
+ */
+rtos_status_t ai_example_forward_until(rtos_queue_t *input, rtos_queue_t *output,
+                                       uint32_t *pending, rtos_bool_t *has_pending,
+                                       rtos_deadline_t deadline);
+
+/**
  * @brief Request shutdown and check one static task for up to ten one-tick waits.
  * @param [in] task Live static worker that exits on notification bit 0. No other
  *        task may reuse the storage. Run from a different, blockable task.
@@ -189,6 +202,17 @@ rtos_status_t ai_example_observe(rtos_perf_system_t *system, rtos_perf_memory_t 
 rtos_status_t ai_example_observe_basic(rtos_perf_task_t *rows, uint32_t capacity,
                                        uint32_t *written);
 
+/**
+ * @brief Scan one stack segment per monitoring period from task context.
+ * @param[in] index Original row index in the registered task snapshot.
+ * @param[in] row Stable snapshot row at the same index.
+ * @param[in,out] cursor_words Start at zero. Retain progress only on RTOS_ERR_BUSY.
+ * @param[out] free_bytes Valid only on RTOS_OK. Must be separate from cursor_words.
+ * @return Snapshot status. Refresh the task list on RTOS_ERR_DELETED.
+ */
+rtos_status_t ai_example_scan_stack(uint32_t index, const rtos_perf_task_t *row,
+                                    uint32_t *cursor_words, uint32_t *free_bytes);
+
 /** @brief Send CDC bytes on an initialized device from normal task context.
  * @param busid [in] Valid initialized bus.
  * @param data [in] Readable bytes, valid throughout this call.
@@ -260,5 +284,13 @@ rtos_status_t ai_example_handbook_start(void);
  *       No concurrent suspend/delete/resume is permitted. Originally suspended state is not kept.
  */
 rtos_status_t ai_example_handbook_control_worker(rtos_tcb_t *worker, rtos_prio_t priority);
+
+#if RTOS_CONFIG_USE_DIAG
+/** @brief 任务同步写出一行，含 CRLF。返回前必须复制完数据。 */
+typedef rtos_status_t (*ai_example_diag_write_t)(const char *line, uint32_t size);
+
+/** @brief 输出一个已冻结的诊断窗口。写入失败后丢弃该次不完整输出。 */
+rtos_status_t ai_example_diag_export(ai_example_diag_write_t write_line);
+#endif
 
 #endif /* RTOS_DOCS_AI_EXAMPLES_H_ */

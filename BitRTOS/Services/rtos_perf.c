@@ -1,42 +1,8 @@
 /**
- * @file    rtos_perf.c
- * @brief   性能监视器实现
- *
- * @details 实现要点:
- *
- *          1. 周期计数器(Cortex-M3/M4/M7 使用 DWT_CYCCNT):
- *             - DWT(Data Watchpoint and Trace)单元含 32 位自由运行周期计数器,
- *               每个 CPU 时钟周期 +1。需先置 DEMCR.TRCENA=1, 再置 DWT_CTRL.CYCCNTENA=1。
- *             - 32 位 @168MHz 约 25.5s 回绕一次。本实现用无符号减法 (now - prev)
- *               可处理实际间隔短于一圈时跨过零点的情况。
- *             - Cortex-M0/M0+ 无 DWT, 回退到 rtos_kernel.tick_count(1ms 精度)。
- *
- *          2. 任务注册表:
- *             - 静态数组 s_task_registry[], 容量 RTOS_CONFIG_PERF_TASK_REGISTRY_SIZE。
- *             - rtos_task_create 调用 rtos_perf_on_task_created 加入;
- *               rtos_task_delete 调用 rtos_perf_on_task_deleted 移除(swap-with-last)。
- *             - 加删均 O(1), 遍历 O(n)。注册表操作在临界区内。
- *
- *          3. 内存池注册表:
- *             - 静态数组 s_pool_registry[], 容量 RTOS_CONFIG_PERF_POOL_REGISTRY_SIZE。
- *             - rtos_mempool_init 自动调用 rtos_perf_register_pool。
- *
- *          4. 热路径(上下文切换)开销:
- *             - rtos_perf_on_context_switch: 读 DWT_CYCCNT + 1 次减法 + 2 次加法 +
- *               延迟统计(1 减 + 2 比较 + 2 加)。共约 10 条指令, < 60ns @168MHz。
- *             - 不调用任何函数(除 get_cycles 内联), 不进临界区(已在临界区内)。
- *
- *          5. 安全性:
- *             - 所有查询接口校验指针(NULL 返回 RTOS_ERR_NULL)。
- *             - 多字段读取在临界区内, 防止读到中间状态。
- *             - 数组由调用方提供(max_count 限制), 无内部缓冲溢出。
- *             - 不动态分配, 不暴露内核指针(stats 只含值拷贝)。
- *             - 除法前检查除数非零, 避免除零异常。
- *
- *          6. 栈高水位(RTOS_CONFIG_PERF_STACK_WATERMARK=1):
- *             - 任务创建时把栈未用区填 0xA5A5A5A5。
- *             - 查询时从栈底向上扫描, 首个非 0xA5A5A5A5 字即为高水位。
- *             - 仅在查询时扫描(不影响热路径), O(stack_size) 但任务数有限。
+ * @file rtos_perf.c
+ * @brief 单核任务、内存和运行时间统计。
+ * @details 性能登记表与活跃任务表相互独立。完整快照在临界区采样，分段巡检
+ *          逐次核对槽位和任务编号。热统计可独立裁剪，周期计数按 32 位取模。
  */
 #include "rtos_perf.h"
 
@@ -111,30 +77,36 @@ void rtos_perf_init_cycles(void)
 #endif
 }
 
-uint32_t rtos_perf_cycles_to_us(uint32_t cycles)
+static uint32_t perf_to_us(uint32_t cycles, uint32_t cpu_hz)
 {
 #if RTOS_CONFIG_PERF_USE_DWT
-    const uint32_t cpu_hz = SystemCoreClock;
     if (cpu_hz == 0U) {
         return 0U;
     }
 
     /* 整 MHz 主频可约去比例因子，保留常见配置的 32 位除法。 */
     const uint32_t cpu_mhz = cpu_hz / 1000000U;
+
     if (cpu_mhz * 1000000U == cpu_hz) {
         return cycles / cpu_mhz;
     }
-    return (uint32_t)(((uint64_t)cycles * 1000000U) / cpu_hz);
+
+    return (uint32_t)((uint64_t)cycles * 1000000U / cpu_hz);
 #else
-    if (RTOS_CONFIG_TICK_RATE_HZ == 0U) {
-        return 0U;
-    }
-    return (uint32_t)(((uint64_t)cycles * 1000000U) / (uint64_t)RTOS_CONFIG_TICK_RATE_HZ);
+    (void)cpu_hz;
+
+    return (uint32_t)((uint64_t)cycles * 1000000U / RTOS_CONFIG_TICK_RATE_HZ);
 #endif
+}
+
+uint32_t rtos_perf_cycles_to_us(uint32_t cycles)
+{
+    return perf_to_us(cycles, SystemCoreClock);
 }
 
 /* ============================== 内核钩子 ============================== */
 
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
 void rtos_perf_on_pend_switch(void)
 {
     /* 在 rtos_port_context_switch 中调用: PendSV 即将挂起, 记录时刻。
@@ -207,15 +179,32 @@ void rtos_perf_on_scheduler_start(void)
     rtos_kernel.perf_latency_max_us = 0U;
 }
 
+#else
+void rtos_perf_on_pend_switch(void)
+{
+}
+
+void rtos_perf_on_context_switch(rtos_tcb_t *prev, rtos_tcb_t *next)
+{
+    (void)prev;
+    (void)next;
+}
+
+void rtos_perf_on_scheduler_start(void)
+{
+}
+#endif
+
 void rtos_perf_on_task_created(rtos_tcb_t *tcb)
 {
     if (tcb == NULL) {
         return;
     }
 
-    /* 初始化任务性能字段 */
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     tcb->perf_run_cycles = 0U;
     tcb->perf_window_run_base = 0U;
+#endif
 
     /* 栈水印填充: 把栈未用区填为 0xA5A5A5A5, 供高水位检测。
      * 栈布局(栈向下生长):
@@ -312,6 +301,7 @@ rtos_status_t rtos_perf_init(void)
     memset(s_task_registry, 0, sizeof(s_task_registry));
     memset(s_pool_registry, 0, sizeof(s_pool_registry));
 
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     /* 内核性能字段清零(sched_init 已 memset 整个 rtos_kernel, 这里显式初始化
      * 确保即使 sched_init 先于 perf_init 也正确) */
     rtos_kernel.perf_last_switch_cycle = 0U;
@@ -332,27 +322,37 @@ rtos_status_t rtos_perf_init(void)
     rtos_kernel.perf_switch_rate = 0U;
     rtos_kernel.perf_latency_avg_us = 0U;
     rtos_kernel.perf_latency_max_us = 0U;
+#endif
 
     return RTOS_OK;
 }
 
-/* Read the running slice without changing the switch hook's cumulative state.
- * The caller holds the critical section and samples one common time for all baselines. */
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
+typedef struct perf_window {
+    uint32_t sequence;
+    uint32_t cycles;
+    uint32_t idle;
+    uint32_t ticks;
+    uint32_t switches;
+    uint32_t latency_sum;
+    uint32_t latency_max;
+} perf_window_t;
+
+/* 窗口序号独立于硬件计数器。即使两个采样落在同一 Tick，仍能识别过期发布。 */
+static uint32_t s_window_sequence;
+
 static uint32_t perf_get_running_slice(const rtos_tcb_t *tcb, uint32_t now)
 {
-#if RTOS_CONFIG_PERF_HOTPATH_STATS
-    if ((tcb != NULL) && (tcb == rtos_kernel.current_tcb)) {
+    if (tcb != NULL && tcb == rtos_kernel.current_tcb) {
         return now - rtos_kernel.perf_last_switch_cycle;
     }
-#else
-    (void)tcb;
-    (void)now;
-#endif
+
     return 0U;
 }
 
 static void perf_set_window_base(uint32_t now, uint32_t idle_cycles)
 {
+    ++s_window_sequence;
     rtos_kernel.perf_window_switch_base = rtos_kernel.perf_switch_total;
     rtos_kernel.perf_window_cycle_base = now;
     rtos_kernel.perf_window_idle_base = idle_cycles;
@@ -360,45 +360,108 @@ static void perf_set_window_base(uint32_t now, uint32_t idle_cycles)
     rtos_kernel.perf_window_latency_sum = rtos_kernel.perf_latency_sum;
     rtos_kernel.perf_window_latency_cnt = rtos_kernel.perf_latency_count;
 
-    /* Include the unfinished slice so its pre-window cycles cannot be counted later. */
-    for (uint32_t i = 0U; i < s_task_count; i++) {
-        rtos_tcb_t *tcb = s_task_registry[i];
-        if (tcb != NULL) {
-            tcb->perf_window_run_base = tcb->perf_run_cycles + perf_get_running_slice(tcb, now);
-        }
+    /* 把未切出的尾段计入基准，不改变切换钩子维护的累计值。 */
+    const uint32_t count = s_task_count;
+
+    for (uint32_t i = 0U; i < count; ++i) {
+        rtos_tcb_t *const task = s_task_registry[i];
+
+        task->perf_window_run_base = task->perf_run_cycles + perf_get_running_slice(task, now);
     }
 }
+
+/* 允许一次跨零点的模差。用 Tick 多放宽一拍，排除可能跨过完整 DWT 周期的窗口。 */
+static bool perf_window_valid(uint32_t cycles, uint32_t ticks, uint32_t frequency)
+{
+#if RTOS_CONFIG_PERF_USE_DWT
+    const uint64_t upper = ((uint64_t)ticks + 1U) * frequency;
+
+    return cycles != 0U && frequency != 0U &&
+           upper < (UINT64_C(1) << 32U) * RTOS_CONFIG_TICK_RATE_HZ;
+#else
+    (void)ticks;
+    (void)frequency;
+
+    return cycles != 0U;
+#endif
+}
+
+static void perf_capture_window(perf_window_t *window, rtos_perf_system_t *stats)
+{
+    const uint32_t now = rtos_perf_get_cycles();
+    const uint32_t idle = rtos_kernel.perf_idle_cycles +
+                          perf_get_running_slice(rtos_kernel.idle_tcb, now);
+
+    /* 计数器按 32 位回绕，所有差值属于同一个受保护的采样时刻。 */
+    window->cycles = now - rtos_kernel.perf_window_cycle_base;
+    window->idle = idle - rtos_kernel.perf_window_idle_base;
+    window->ticks = stats->uptime_ticks - rtos_kernel.perf_window_tick_base;
+    window->latency_max = rtos_kernel.perf_latency_max;
+    window->latency_sum = rtos_kernel.perf_latency_sum - rtos_kernel.perf_window_latency_sum;
+    stats->total_switches = rtos_kernel.perf_switch_total;
+    window->switches = stats->total_switches - rtos_kernel.perf_window_switch_base;
+    stats->sched_latency_count = rtos_kernel.perf_latency_count -
+                                 rtos_kernel.perf_window_latency_cnt;
+
+    perf_set_window_base(now, idle);
+    window->sequence = s_window_sequence;
+}
+
+static void perf_finish_window(const perf_window_t *window, rtos_perf_system_t *stats)
+{
+    const uint32_t frequency = stats->cpu_freq_hz;
+    const uint32_t samples = stats->sched_latency_count;
+
+    stats->cpu_usage_x100 = 0U;
+    stats->idle_usage_x100 = 0U;
+    stats->switch_rate = 0U;
+    stats->sched_latency_avg_us = 0U;
+    if (window->idle <= window->cycles &&
+        perf_window_valid(window->cycles, window->ticks, frequency)) {
+        const uint32_t busy = window->cycles - window->idle;
+
+        stats->cpu_usage_x100 = (uint32_t)((uint64_t)busy * 10000U / window->cycles);
+        stats->idle_usage_x100 = 10000U - stats->cpu_usage_x100;
+        stats->valid_flags |= RTOS_PERF_VALID_CPU;
+    }
+
+    if (window->ticks != 0U) {
+        const uint64_t scaled = (uint64_t)window->switches * RTOS_CONFIG_TICK_RATE_HZ;
+
+        stats->switch_rate = (uint32_t)(scaled / window->ticks);
+    }
+
+    if (samples != 0U) {
+        stats->sched_latency_avg_us = perf_to_us(window->latency_sum / samples, frequency);
+    }
+
+    stats->sched_latency_max_us = perf_to_us(window->latency_max, frequency);
+
+    /* 换算期间允许高优先级任务查询或复位。过期快照只交还给原调用者。 */
+    const uint32_t mask = RTOS_PORT_ENTER_LOCAL_CRITICAL();
+
+    if (window->sequence == s_window_sequence) {
+        rtos_kernel.perf_cpu_usage_x100 = stats->cpu_usage_x100;
+        rtos_kernel.perf_switch_rate = stats->switch_rate;
+        rtos_kernel.perf_latency_avg_us = stats->sched_latency_avg_us;
+        rtos_kernel.perf_latency_max_us = stats->sched_latency_max_us;
+    }
+
+    RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
+}
+#endif
 
 void rtos_perf_reset(void)
 {
     RTOS_ASSERT_ISR_OK();
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     RTOS_PORT_ENTER_CRITICAL();
-    uint32_t now = rtos_perf_get_cycles();
-    uint32_t idle_cycles = rtos_kernel.perf_idle_cycles
-                           + perf_get_running_slice(rtos_kernel.idle_tcb, now);
-    perf_set_window_base(now, idle_cycles);
+    const uint32_t now = rtos_perf_get_cycles();
+    const uint32_t idle = rtos_kernel.perf_idle_cycles +
+                          perf_get_running_slice(rtos_kernel.idle_tcb, now);
+
+    perf_set_window_base(now, idle);
     RTOS_PORT_EXIT_CRITICAL();
-}
-
-/* ============================== 查询实现 ============================== */
-
-/* Tick 对首尾存在一拍量化误差，在固定主频、Tick 连续时保守拒绝过长窗口。
- * 乘法放宽后再加一拍，不要求读取 DWT 的频率整除 Tick 频率。 */
-static bool perf_window_valid(uint32_t cycles, uint32_t ticks)
-{
-    if (RTOS_CONFIG_PERF_HOTPATH_STATS == 0 || cycles == 0U) {
-        return false;
-    }
-
-#if RTOS_CONFIG_PERF_USE_DWT
-    const uint32_t frequency = SystemCoreClock;
-    const uint64_t upper = ((uint64_t)ticks + 1U) * frequency;
-
-    return frequency != 0U && upper < (UINT64_C(1) << 32U) * RTOS_CONFIG_TICK_RATE_HZ;
-#else
-    (void)ticks;
-
-    return true;
 #endif
 }
 
@@ -409,84 +472,34 @@ rtos_status_t rtos_perf_get_system(rtos_perf_system_t *stats)
     }
 
     RTOS_ASSERT_ISR_OK();
-    RTOS_PORT_ENTER_CRITICAL();
-
-    uint32_t now_cycle = rtos_perf_get_cycles();
-    uint32_t total_cycles_window = now_cycle - rtos_kernel.perf_window_cycle_base;
-    uint32_t idle_cycles = rtos_kernel.perf_idle_cycles
-                           + perf_get_running_slice(rtos_kernel.idle_tcb, now_cycle);
-    uint32_t idle_cycles_window = idle_cycles - rtos_kernel.perf_window_idle_base;
-    uint32_t switches_window = rtos_kernel.perf_switch_total - rtos_kernel.perf_window_switch_base;
-    uint32_t ticks_window = rtos_kernel.tick_count - rtos_kernel.perf_window_tick_base;
-    uint32_t lat_sum_window = rtos_kernel.perf_latency_sum - rtos_kernel.perf_window_latency_sum;
-    uint32_t lat_cnt_window = rtos_kernel.perf_latency_count - rtos_kernel.perf_window_latency_cnt;
-    uint32_t lat_max = rtos_kernel.perf_latency_max;
-
-    /* CPU 使用率: (total - idle) / total * 10000
-     * 注意: total_cycles_window 是"墙上时间"周期数(从窗口起到现在),
-     *       而 idle_cycles_window 是空闲实际运行的周期数。
-     *       CPU 占用 = 1 - idle/total。
-     * 除零保护: 窗口极短时 total 可能为 0, 返回 0%。 */
-    uint32_t cpu_x100 = 0U;
-    const bool valid_cpu = perf_window_valid(total_cycles_window, ticks_window) &&
-                           idle_cycles_window <= total_cycles_window;
-
-    if (valid_cpu) {
-        if (idle_cycles_window >= total_cycles_window) {
-            /* 空闲周期 >= 总周期(窗口边界或测量误差), CPU=0% */
-            cpu_x100 = 0U;
-        } else {
-            uint32_t busy = total_cycles_window - idle_cycles_window;
-            /* busy * 10000 / total, 用 64 位避免溢出(busy 可达 4G) */
-            uint64_t busy64 = (uint64_t)busy * 10000U;
-            cpu_x100 = (uint32_t)(busy64 / (uint64_t)total_cycles_window);
-        }
-    }
-
-    /* 切换频率: switches / (ticks / tick_rate)
-     * = switches * tick_rate / ticks */
-    uint32_t switch_rate = 0U;
-    if (ticks_window > 0U) {
-        uint64_t rate64 = (uint64_t)switches_window * (uint64_t)RTOS_CONFIG_TICK_RATE_HZ;
-        switch_rate = (uint32_t)(rate64 / (uint64_t)ticks_window);
-    }
-
-    /* 调度延迟(微秒) */
-    uint32_t lat_avg_us = 0U;
-    if (lat_cnt_window > 0U) {
-        lat_avg_us = rtos_perf_cycles_to_us(lat_sum_window / lat_cnt_window);
-    }
-    uint32_t lat_max_us = rtos_perf_cycles_to_us(lat_max);
-
-    /* 填充输出 */
-    stats->cpu_usage_x100 = cpu_x100;
-    stats->idle_usage_x100 = valid_cpu ? 10000U - cpu_x100 : 0U;
-    stats->valid_flags = valid_cpu ? RTOS_PERF_VALID_CPU : 0U;
-    if (s_untracked_tasks == 0U) {
-        stats->valid_flags |= RTOS_PERF_COMPLETE_TASKS;
-    }
+    const uint32_t mask = RTOS_PORT_ENTER_LOCAL_CRITICAL();
 
     stats->uptime_ticks = rtos_kernel.tick_count;
-    stats->uptime_ms =
-        (uint32_t)(((uint64_t)rtos_kernel.tick_count * 1000U) / (uint64_t)RTOS_CONFIG_TICK_RATE_HZ);
-    stats->total_switches = rtos_kernel.perf_switch_total;
-    stats->switch_rate = switch_rate;
-    stats->sched_latency_avg_us = lat_avg_us;
-    stats->sched_latency_max_us = lat_max_us;
-    stats->sched_latency_count = lat_cnt_window;
     stats->task_count = s_task_count;
-    stats->tick_rate_hz = RTOS_CONFIG_TICK_RATE_HZ;
     stats->cpu_freq_hz = SystemCoreClock;
+    stats->valid_flags = s_untracked_tasks == 0U ? RTOS_PERF_COMPLETE_TASKS : 0U;
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
+    perf_window_t window;
 
-    /* 更新快照(供 ISR 安全的快速查询) */
-    rtos_kernel.perf_cpu_usage_x100 = cpu_x100;
-    rtos_kernel.perf_switch_rate = switch_rate;
-    rtos_kernel.perf_latency_avg_us = lat_avg_us;
-    rtos_kernel.perf_latency_max_us = lat_max_us;
+    perf_capture_window(&window, stats);
+#endif
+    RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
 
-    perf_set_window_base(now_cycle, idle_cycles);
+    stats->tick_rate_hz = RTOS_CONFIG_TICK_RATE_HZ;
+    stats->uptime_ms = (uint32_t)((uint64_t)stats->uptime_ticks * 1000U /
+                                  RTOS_CONFIG_TICK_RATE_HZ);
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
+    perf_finish_window(&window, stats);
+#else
+    stats->cpu_usage_x100 = 0U;
+    stats->idle_usage_x100 = 0U;
+    stats->total_switches = 0U;
+    stats->switch_rate = 0U;
+    stats->sched_latency_avg_us = 0U;
+    stats->sched_latency_max_us = 0U;
+    stats->sched_latency_count = 0U;
+#endif
 
-    RTOS_PORT_EXIT_CRITICAL();
     return RTOS_OK;
 }
 
@@ -527,35 +540,120 @@ rtos_status_t rtos_perf_get_memory(rtos_perf_memory_t *stats)
     return RTOS_OK;
 }
 
-/**
- * @brief 测量任务栈高水位(从栈底向上扫描填充模式)。
- * @return 已用栈字数(含初始化帧); 0 表示无法测量。
- */
-static uint32_t perf_measure_stack_used(const rtos_tcb_t *tcb)
+/* 只读取栈底与有效的保存 SP 之间的完整栈字。越界按没有剩余空间处理。 */
+static uint32_t perf_stack_limit(const rtos_tcb_t *task)
 {
-    if ((tcb->stack_base == NULL) || (tcb->top_of_stack == NULL)) {
+    const uintptr_t base = (uintptr_t)task->stack_base;
+    const uintptr_t saved = (uintptr_t)task->top_of_stack;
+
+    if (base == 0U || saved < base || (saved - base) % sizeof(rtos_stack_t) != 0U) {
         return 0U;
     }
 
-    const uintptr_t base = (uintptr_t)tcb->stack_base;
-    const uintptr_t saved_sp = (uintptr_t)tcb->top_of_stack;
-    const uintptr_t stack_bytes = (uintptr_t)tcb->stack_size * sizeof(rtos_stack_t);
-    /* Fault diagnostics must never scan beyond the configured stack storage. */
-    if (saved_sp < base || saved_sp - base > stack_bytes ||
-        (saved_sp - base) % sizeof(rtos_stack_t) != 0U) {
-        return tcb->stack_size;
+    const uintptr_t words = (saved - base) / sizeof(rtos_stack_t);
+
+    return words <= task->stack_size ? (uint32_t)words : 0U;
+}
+
+static uint32_t perf_stack_bytes(const rtos_tcb_t *task, uint32_t unused_words)
+{
+    const uint32_t bytes = unused_words * (uint32_t)sizeof(rtos_stack_t);
+
+#if RTOS_CONFIG_MPU_STACK_GUARD
+    /* 32 字节保护区及其向上对齐的空隙均不可用。 */
+    const uintptr_t base = (uintptr_t)task->stack_base;
+    const uint32_t reserved = (uint32_t)(((base + 31U) & ~(uintptr_t)31U) + 32U - base);
+
+    return bytes > reserved ? bytes - reserved : 0U;
+#else
+    (void)task;
+
+    return bytes;
+#endif
+}
+
+static inline uint32_t perf_scan_words(const rtos_tcb_t *task, uint32_t start, uint32_t end)
+{
+#if RTOS_CONFIG_PERF_STACK_WATERMARK
+    const rtos_stack_t *const stack = task->stack_base;
+
+    /* 每组都按地址递增检查，首个非填充值之后的字不能算作可用空间。 */
+    while (end - start >= 4U) {
+        if (stack[start] != RTOS_INTERNAL_STACK_FILL_WORD) {
+            return start;
+        }
+        if (stack[start + 1U] != RTOS_INTERNAL_STACK_FILL_WORD) {
+            return start + 1U;
+        }
+        if (stack[start + 2U] != RTOS_INTERNAL_STACK_FILL_WORD) {
+            return start + 2U;
+        }
+        if (stack[start + 3U] != RTOS_INTERNAL_STACK_FILL_WORD) {
+            return start + 3U;
+        }
+
+        start += 4U;
     }
 
-    uint32_t unused_words = (uint32_t)((saved_sp - base) / sizeof(rtos_stack_t));
-#if RTOS_CONFIG_PERF_STACK_WATERMARK
-    uint32_t watermark = 0U;
-    while (watermark < unused_words &&
-           tcb->stack_base[watermark] == RTOS_INTERNAL_STACK_FILL_WORD) {
-        ++watermark;
+    while (start < end && stack[start] == RTOS_INTERNAL_STACK_FILL_WORD) {
+        ++start;
     }
-    unused_words = watermark;
+
+    return start;
+#else
+    (void)task;
+    (void)start;
+
+    return end;
 #endif
-    return tcb->stack_size - unused_words;
+}
+
+rtos_status_t rtos_perf_scan_stack(uint32_t index, uint32_t task_id, uint32_t budget_words,
+                                   uint32_t *cursor_words, uint32_t *free_bytes)
+{
+    if (cursor_words == NULL || free_bytes == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    if (budget_words == 0U || cursor_words == free_bytes ||
+        index >= RTOS_CONFIG_PERF_TASK_REGISTRY_SIZE) {
+        return RTOS_ERR_PARAM;
+    }
+
+    if (RTOS_PORT_IN_ISR()) {
+        return RTOS_ERR_ISR;
+    }
+
+    const uint32_t mask = RTOS_PORT_ENTER_LOCAL_CRITICAL();
+    const rtos_tcb_t *const task = index < s_task_count ? s_task_registry[index] : NULL;
+
+    if (task == NULL || task->task_id != task_id || task->state == RTOS_TASK_INITIALIZING) {
+        RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
+        return RTOS_ERR_DELETED;
+    }
+
+    if (*cursor_words > task->stack_size) {
+        RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
+        return RTOS_ERR_PARAM;
+    }
+
+    /* 若保存的 SP 向栈底移动，先收紧上界。预算可以是 UINT32_MAX。 */
+    const uint32_t limit = perf_stack_limit(task);
+    const uint32_t start = *cursor_words < limit ? *cursor_words : limit;
+    const uint32_t end = budget_words < limit - start ? start + budget_words : limit;
+    const uint32_t unused = perf_scan_words(task, start, end);
+
+    if (unused == end && end < limit) {
+        *cursor_words = end;
+        RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
+        return RTOS_ERR_BUSY;
+    }
+
+    *free_bytes = perf_stack_bytes(task, unused);
+    *cursor_words = 0U;
+    RTOS_PORT_EXIT_LOCAL_CRITICAL(mask);
+
+    return RTOS_OK;
 }
 
 typedef struct perf_sample {
@@ -566,12 +664,16 @@ typedef struct perf_sample {
 
 static perf_sample_t perf_sample_locked(void)
 {
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     const uint32_t now = rtos_perf_get_cycles();
     const uint32_t window = now - rtos_kernel.perf_window_cycle_base;
     const uint32_t ticks = rtos_kernel.tick_count - rtos_kernel.perf_window_tick_base;
-    const perf_sample_t sample = {now, window, perf_window_valid(window, ticks)};
+    const bool is_valid = perf_window_valid(window, ticks, SystemCoreClock);
 
-    return sample;
+    return (perf_sample_t){now, window, is_valid};
+#else
+    return (perf_sample_t){0};
+#endif
 }
 
 /* 仅观察表满时才需检索身份。未获得观察槽的存活任务仍可查询累计计数和栈。 */
@@ -595,32 +697,29 @@ static bool perf_task_tracked(const rtos_tcb_t *task)
 static void perf_capture_task(const rtos_tcb_t *tcb, const perf_sample_t *sample,
                               rtos_perf_task_t *stats, bool include_stack)
 {
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     const uint32_t run = tcb->perf_run_cycles + perf_get_running_slice(tcb, sample->now);
+
+    stats->run_cycles = run;
+    stats->cpu_usage_x100 = sample->valid_cpu ? run - tcb->perf_window_run_base : 0U;
+#else
+    stats->run_cycles = 0U;
+    stats->cpu_usage_x100 = 0U;
+#endif
 
     stats->task_id = tcb->task_id;
     (void)memcpy(stats->name, tcb->name, sizeof(stats->name));
     stats->priority = tcb->priority;
     stats->state = tcb->state;
-    stats->run_cycles = run;
     stats->switch_count = tcb->switch_count;
     stats->valid_flags = sample->valid_cpu ? RTOS_PERF_VALID_CPU : 0U;
-    stats->cpu_usage_x100 = sample->valid_cpu ? run - tcb->perf_window_run_base : 0U;
     stats->stack_total_bytes = tcb->stack_size * (uint32_t)sizeof(rtos_stack_t);
     if (include_stack) {
-        const uint32_t used = perf_measure_stack_used(tcb);
+        const uint32_t limit = perf_stack_limit(tcb);
+        const uint32_t unused = perf_scan_words(tcb, 0U, limit);
 
-        stats->stack_used_bytes = used * (uint32_t)sizeof(rtos_stack_t);
-        stats->stack_free_bytes = stats->stack_total_bytes - stats->stack_used_bytes;
-#if RTOS_CONFIG_MPU_STACK_GUARD
-        /* 把不可写保护区和对齐空隙计入占用，保留 total = used + free。 */
-        const uintptr_t base = (uintptr_t)tcb->stack_base;
-        const uint32_t reserved = (uint32_t)(((base + 31U) & ~(uintptr_t)31U) + 32U - base);
-        const uint32_t guard = (reserved > stats->stack_free_bytes)
-                                   ? stats->stack_free_bytes : reserved;
-
-        stats->stack_free_bytes -= guard;
-        stats->stack_used_bytes += guard;
-#endif
+        stats->stack_free_bytes = perf_stack_bytes(tcb, unused);
+        stats->stack_used_bytes = stats->stack_total_bytes - stats->stack_free_bytes;
         stats->valid_flags |= RTOS_PERF_VALID_STACK;
     } else {
         stats->stack_used_bytes = 0U;
@@ -631,6 +730,7 @@ static void perf_capture_task(const rtos_tcb_t *tcb, const perf_sample_t *sample
 /* 只使用值拷贝，允许调度恢复后的任务删除和观察表重排。 */
 static void perf_finish_task(rtos_perf_task_t *stats, uint32_t window)
 {
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     const uint32_t cycles = stats->cpu_usage_x100;
 
     if (cycles != 0U) {
@@ -639,6 +739,10 @@ static void perf_finish_task(rtos_perf_task_t *stats, uint32_t window)
     }
 
     stats->run_time_us = rtos_perf_cycles_to_us(stats->run_cycles);
+#else
+    (void)window;
+    stats->run_time_us = 0U;
+#endif
 }
 
 rtos_status_t rtos_perf_get_task(rtos_tcb_t *tcb, rtos_perf_task_t *stats)
@@ -734,14 +838,20 @@ rtos_status_t rtos_perf_get_all_tasks_basic(rtos_perf_task_t *stats_array, uint3
 
 uint32_t rtos_perf_get_cpu_usage(void)
 {
-    /* ISR 安全: 仅读快照(volatile), 不进临界区 */
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     return rtos_kernel.perf_cpu_usage_x100;
+#else
+    return 0U;
+#endif
 }
 
 uint32_t rtos_perf_get_switch_rate(void)
 {
-    /* ISR 安全: 仅读快照 */
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     return rtos_kernel.perf_switch_rate;
+#else
+    return 0U;
+#endif
 }
 
 #endif /* RTOS_CONFIG_USE_PERF_MONITOR */

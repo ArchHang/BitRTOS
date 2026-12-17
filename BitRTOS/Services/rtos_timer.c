@@ -65,6 +65,7 @@ static rtos_stack_t s_timer_stack[RTOS_CONFIG_TIMER_TASK_STACK_SIZE];
 
 /** @brief 活跃定时器链表头(按 expire_tick 升序)。 */
 static rtos_timer_t *s_active_head = NULL;
+static rtos_timer_t *s_active_tail;
 static rtos_timer_t *s_callback_timer = NULL;
 static uint32_t s_generation = 0U;
 static uint32_t s_fence_issued;
@@ -79,15 +80,33 @@ static uint8_t s_inited = 0U;
  */
 static void timer_active_insert(rtos_timer_t *timer)
 {
-    const rtos_tick_t now = rtos_kernel.tick_count;
-    const uint32_t key = RTOS_INTERNAL_TICK_ORDER_KEY(timer->expire_tick, now);
     rtos_timer_t *cur = s_active_head;
     rtos_timer_t *prev = NULL;
 
-    /* 同一基准保证即使过期节点与远期节点相隔半圈以上，顺序仍正确。 */
-    while ((cur != NULL) && (RTOS_INTERNAL_TICK_ORDER_KEY(cur->expire_tick, now) <= key)) {
-        prev = cur;
-        cur = cur->next;
+    if (cur == NULL) {
+        timer->next = NULL;
+        timer->prev = NULL;
+        timer->is_active = 1U;
+        s_active_head = timer;
+        s_active_tail = timer;
+
+        return;
+    }
+
+    /* 用同一基准排序过期和远期目标。相同截止时间按原有顺序派发。 */
+    const rtos_tick_t now = rtos_kernel.tick_count;
+    const uint32_t key = RTOS_INTERNAL_TICK_ORDER_KEY(timer->expire_tick, now);
+
+    if (RTOS_INTERNAL_TICK_ORDER_KEY(cur->expire_tick, now) <= key) {
+        if (RTOS_INTERNAL_TICK_ORDER_KEY(s_active_tail->expire_tick, now) <= key) {
+            prev = s_active_tail;
+            cur = NULL;
+        } else {
+            do {
+                prev = cur;
+                cur = cur->next;
+            } while (cur != NULL && RTOS_INTERNAL_TICK_ORDER_KEY(cur->expire_tick, now) <= key);
+        }
     }
 
     timer->next = cur;
@@ -97,9 +116,13 @@ static void timer_active_insert(rtos_timer_t *timer)
     } else {
         s_active_head = timer;
     }
+
     if (cur != NULL) {
         cur->prev = timer;
+    } else {
+        s_active_tail = timer;
     }
+
     timer->is_active = 1U;
 }
 
@@ -113,9 +136,13 @@ static void timer_active_remove(rtos_timer_t *timer)
     } else {
         s_active_head = timer->next;
     }
+
     if (timer->next != NULL) {
         timer->next->prev = timer->prev;
+    } else {
+        s_active_tail = timer->prev;
     }
+
     timer->next = NULL;
     timer->prev = NULL;
     timer->is_active = 0U;
@@ -281,6 +308,7 @@ rtos_status_t rtos_timer_init(void)
         return st;
     }
     s_active_head = NULL;
+    s_active_tail = NULL;
     s_callback_timer = NULL;
 
     /* 创建定时器服务任务(静态分配: 内核服务任务不依赖堆, 保证可用性) */

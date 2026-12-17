@@ -42,6 +42,7 @@ struct rtos_tcb {
     rtos_task_state_t state; /**< 任务状态。 */
     rtos_bool_t is_static; /**< 是否静态分配(决定删除时是否回收 TCB)。 */
     rtos_bool_t is_creating_task; /**< 正在创建子任务，使用原有对齐间隙。 */
+    uint8_t pi_slot; /**< 临界区内的继承路径临时编号，零表示不在当前路径。 */
 
     /* ---- 就绪表链表(同一优先级) ---- */
     struct rtos_tcb *next_ready; /**< 同优先级就绪链表后继。 */
@@ -60,19 +61,34 @@ struct rtos_tcb {
 
     /* ---- 标识与统计 ---- */
     char name[RTOS_CONFIG_MAX_TASK_NAME_LEN]; /**< 任务名。 */
-    uint32_t task_id; /**< 唯一 ID(创建时分配)。 */
+    uint16_t task_epoch; /**< 任务编号的高位代次，复用名称数组后的对齐空隙。 */
+    uint32_t task_id; /**< 非零任务编号，回绕时递增 task_epoch。 */
     uint32_t switch_count; /**< 被调度次数。 */
 
 #if RTOS_CONFIG_CHECK_FOR_STACK_OVERFLOW
     uint32_t stack_magic; /**< 栈底魔数(溢出检测)。 */
 #endif
 
-#if RTOS_CONFIG_USE_PERF_MONITOR
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     /* ---- 性能监视器字段(条件编译, 关闭时零开销) ---- */
     volatile uint32_t perf_run_cycles; /**< 累计运行周期数(DWT)或 Tick 数(回退)。 */
     volatile uint32_t perf_window_run_base; /**< 窗口起始运行周期数(算 CPU% 用)。 */
 #endif
 };
+
+/**
+ * @brief 任务身份值。只可由内核签发，在本次系统启动中按值复制使用。
+ * @note 不包含任务指针。零初始化无效。字段仅供内核核验，不可自行拼装。
+ */
+typedef struct rtos_task_handle {
+    uint32_t task_id;
+    uint16_t epoch;
+#if RTOS_CONFIG_TASK_REGISTRY_BUCKETS > 65536U
+    uint32_t bucket;
+#else
+    uint16_t bucket;
+#endif
+} rtos_task_handle_t;
 
 /* ============================== API ============================== */
 
@@ -100,6 +116,11 @@ struct rtos_tcb {
  */
 rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry,
                                void *arg, rtos_prio_t priority, const char *name);
+
+/** @brief 动态创建任务。在新任务可抢占之前发布身份，失败保持输出不变。 */
+rtos_status_t rtos_task_handle_create(rtos_task_handle_t *handle_out, uint32_t stack_size,
+                                      rtos_task_func_t entry, void *arg, rtos_prio_t priority,
+                                      const char *name);
 #endif
 
 /**
@@ -121,6 +142,40 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_t
 rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size,
                                       rtos_task_func_t entry, void *arg, rtos_prio_t priority,
                                       const char *name);
+
+/**
+ * @brief 静态创建并发布安全句柄，失败保持输出不变。
+ * @note handle_out 必须独立于 TCB 和栈，其他参数同 rtos_task_create_static。
+ */
+rtos_status_t rtos_task_handle_create_static(rtos_task_handle_t *handle_out, rtos_tcb_t *tcb,
+                                             rtos_stack_t *stack_buf, uint32_t stack_size,
+                                             rtos_task_func_t entry, void *arg,
+                                             rtos_prio_t priority, const char *name);
+
+/** @brief 仅限线程。将寿命已受保护的活任务转换为句柄，NULL 指当前任务。 */
+rtos_status_t rtos_task_get_handle(const rtos_tcb_t *task, rtos_task_handle_t *handle_out);
+
+/* 以下操作在同一临界区完成身份核验与访问。无效格式返回 RTOS_ERR_PARAM，
+ * 已注销的身份返回 RTOS_ERR_DELETED。句柄不续延任务或其业务对象的寿命。 */
+
+/** @brief 查询有效优先级，失败保持输出不变。允许合规 ISR。 */
+rtos_status_t rtos_task_handle_get_priority(rtos_task_handle_t handle, rtos_prio_t *priority_out);
+
+/** @brief 对匹配的任务调级，继承与等待重排规则同 rtos_task_set_priority。 */
+rtos_status_t rtos_task_handle_set_priority(rtos_task_handle_t handle, rtos_prio_t priority);
+
+/** @brief 向匹配的任务发送通知，允许合规 ISR。 */
+rtos_status_t rtos_task_handle_notify(rtos_task_handle_t handle, uint32_t value,
+                                      rtos_notify_type_t type);
+
+/** @brief 挂起匹配的任务，合规 ISR 只能挂起其他任务。 */
+rtos_status_t rtos_task_handle_suspend(rtos_task_handle_t handle);
+
+/** @brief 恢复匹配的任务，允许合规 ISR。 */
+rtos_status_t rtos_task_handle_resume(rtos_task_handle_t handle);
+
+/** @brief 仅限线程。删除匹配的任务，显式自身仍按自删处理。 */
+rtos_status_t rtos_task_handle_delete(rtos_task_handle_t handle);
 
 /**
  * @brief 删除任务。若删除自身，调度器立即切换。
@@ -218,6 +273,9 @@ rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type
  * @note  不可在中断中调用(会阻塞)。
  */
 rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value);
+
+/** @brief 仅限线程。用剩余预算等待当前任务的通知，只有成功时才能使用输出值。 */
+rtos_status_t rtos_task_notify_wait_until(rtos_deadline_t deadline, uint32_t *recv_value);
 
 /** @brief 申请空闲钩子(用户可重新定义 rtos_idle_hook)。 */
 void rtos_idle_hook(void);

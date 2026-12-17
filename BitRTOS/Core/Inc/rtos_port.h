@@ -2,19 +2,9 @@
  * @file    rtos_port.h
  * @brief   处理器移植层接口
  *
- * @details 定义内核与处理器架构(Cortex-M)之间的抽象接口。移植到新架构时
- *          只需实现本文件声明的一组函数与宏，内核其余代码无需修改。
- *
- *          从 Port/GCC 选择一份 port.c。各 Cortex-M 端口共用内核接口。
- *            1. 上下文切换(保存/恢复 R4-R11, S16-S31, PSP, EXC_RETURN)
- *            2. 临界区进出(BASEPRI 屏蔽中等优先级中断)
- *            3. SysTick 与 PendSV 中断配置
- *            4. 栈初始化(模拟一次中断返回以启动首个任务)
- *            5. 计数屏障与 FPU 上下文延迟保存(LAZY stacking)
- *
- *          移植层不负责时钟配置与时钟树初始化。SystemCoreClock 全局变量
- *          由用户工程(如 STM32CubeMX 的 system_stm32xx.c)提供，移植层
- *          仅读取以配置 SysTick 重载值。
+ * @details 从 Port/GCC 选择一份与处理器和 ABI 匹配的 port.c。
+ *          Cortex-M 使用 SysTick 和 PendSV。ESP 使用单核异常入口与独立中断栈。
+ *          时钟树、启动代码和链接布局由板级工程负责。
  */
 #ifndef RTOS_PORT_H_
 #define RTOS_PORT_H_
@@ -32,7 +22,8 @@ extern "C" {
 /**
  * @brief 系统主频(Hz)。
  * @details  由用户工程(如 STM32CubeMX 生成的 system_stm32xx.c)定义并初始化。
- *           移植层在启动时读取此值配置 SysTick。
+ *           Cortex-M 使用该值配置 SysTick，Xtensa 用于 CCOMPARE0。
+ *           ESP RV32 使用独立时基，性能统计仍需正确的 CPU 频率。
  *           用户必须在启动调度器前完成时钟配置并设置此变量。
  */
 extern uint32_t SystemCoreClock;
@@ -48,8 +39,75 @@ extern volatile uint32_t rtos_port_saved_mask;
 void rtos_port_critical_nesting_error(uint32_t nesting);
 
 /**
+ * @brief [guard G-3] 返回当前激活中断的 NVIC 优先级(高位对齐的寄存器值)。
+ * @details ESP 分派器中返回 1。线程模式返回 0。用于 ISR-API 入口断言: 优先级数值高于
+ *          MAX_SYSCALL(即数值 < 0x50)的中断违规调用内核 API 时,
+ *          BASEPRI 屏蔽失效, 会静默破坏内核数据结构(FreeRTOS 的
+ *          vPortValidateInterruptPriority 等价物)。
+ */
+uint32_t rtos_port_isr_priority(void);
+
+/**
+ * @brief 读取端口屏蔽值。RV32 返回 MIE 的反值，Xtensa 返回 INTLEVEL。
+ */
+uint32_t rtos_port_get_interrupt_mask(void);
+
+/**
+ * @brief 设置中断屏蔽级别。
+ */
+void rtos_port_set_interrupt_mask(uint32_t mask);
+
+/* For synchronous leaf operations that never call the scheduler or a callback.
+ * The saved state belongs to this invocation and does not use shared nesting. */
+static inline uint32_t rtos_port_enter_local_critical(void)
+{
+    uint32_t mask;
+#if defined(__riscv)
+    __asm volatile("csrrci %0, mstatus, 8" : "=r"(mask) :: "memory");
+    mask = ((mask & 8U) == 0U) ? 1U : 0U;
+#elif defined(__XTENSA__)
+    __asm volatile("rsil %0, 15" : "=a"(mask) :: "memory");
+    mask &= 15U;
+#elif RTOS_CONFIG_USE_BASEPRI
+    uint32_t primask;
+    __asm volatile("mrs %0, primask\n"
+                   "cpsid i\n"
+                   "mrs %1, basepri\n"
+                   "msr basepri_max, %2\n"
+                   "isb\n"
+                   "msr primask, %0\n"
+                   : "=&r"(primask), "=&r"(mask)
+                   : "r"(RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY)
+                   : "memory");
+#else
+    __asm volatile("mrs %0, primask\n"
+                   "cpsid i\n" : "=r"(mask) :: "memory");
+#endif
+    return mask;
+}
+
+static inline void rtos_port_exit_local_critical(uint32_t mask)
+{
+#if RTOS_PORT_ESP
+    rtos_port_set_interrupt_mask(mask);
+#elif RTOS_CONFIG_USE_BASEPRI
+    uint32_t primask;
+    __asm volatile("mrs %0, primask\n"
+                   "cpsid i\n"
+                   "msr basepri, %1\n"
+                   "msr primask, %0\n"
+                   "isb\n"
+                   : "=&r"(primask) : "r"(mask) : "memory");
+#else
+    __asm volatile("msr primask, %0\n"
+                   "isb\n" :: "r"(mask) : "memory");
+#endif
+}
+
+/**
  * @brief 进入临界区: 屏蔽 RTOS 系统调用级中断(内联, 支持嵌套)。
- * @details 使用 BASEPRI_MAX 屏蔽优先级数值 >= MAX_SYSCALL_INTERRUPT_PRIORITY
+ * @details ESP 屏蔽本核可屏蔽中断，最外层恢复原值并处理切换请求。
+ *          Cortex-M 主线使用 BASEPRI_MAX 屏蔽优先级数值 >= MAX_SYSCALL_INTERRUPT_PRIORITY
  *          的中断。这样高优先级中断(如硬实时控制环)仍可抢占内核临界区，
  *          保证实时性。
  *          保留调用方更严格的屏蔽状态；最外层退出时恢复原值。
@@ -60,6 +118,20 @@ void rtos_port_critical_nesting_error(uint32_t nesting);
  */
 static inline void rtos_port_enter_critical(void)
 {
+#if RTOS_PORT_ESP
+    const uint32_t mask = rtos_port_enter_local_critical();
+    const uint32_t nesting = rtos_port_crit_nest;
+
+    if (nesting == UINT32_MAX) {
+        rtos_port_set_interrupt_mask(mask);
+        rtos_port_critical_nesting_error(nesting);
+        return;
+    }
+    if (nesting == 0U) {
+        rtos_port_saved_mask = mask;
+    }
+    rtos_port_crit_nest = nesting + 1U;
+#else
     uint32_t previous_mask;
     uint32_t previous_primask;
 
@@ -96,6 +168,7 @@ static inline void rtos_port_enter_critical(void)
 #if RTOS_CONFIG_USE_BASEPRI
     __asm__ __volatile__(" msr primask, %0 \n" :: "r"(previous_primask) : "memory");
 #endif
+#endif
 }
 
 /**
@@ -103,6 +176,19 @@ static inline void rtos_port_enter_critical(void)
  */
 static inline void rtos_port_exit_critical(void)
 {
+#if RTOS_PORT_ESP
+    const uint32_t nesting = rtos_port_crit_nest;
+
+    if (nesting == 0U) {
+        rtos_port_critical_nesting_error(nesting);
+        return;
+    }
+    rtos_port_crit_nest = nesting - 1U;
+    if (nesting == 1U) {
+        /* 阻塞调用在此同步交出 CPU，恢复后才能读取等待结果。 */
+        rtos_port_set_interrupt_mask(rtos_port_saved_mask);
+    }
+#else
     uint32_t previous_primask;
 
     /* Keep zero publication and saved-mask restoration indivisible even to
@@ -132,6 +218,7 @@ static inline void rtos_port_exit_critical(void)
      * ISB makes recognition precede the caller's next load (Arm AN321 4.7).
      * This is also required by the PRIMASK-only configuration. */
     __asm__ __volatile__(" isb \n" ::: "memory");
+#endif
 }
 
 /**
@@ -139,58 +226,37 @@ static inline void rtos_port_exit_critical(void)
  */
 static inline rtos_bool_t rtos_port_in_isr(void)
 {
+#if RTOS_PORT_ESP
+    return (rtos_port_isr_priority() != 0U) ? RTOS_TRUE : RTOS_FALSE;
+#else
     uint32_t ipsr;
     __asm volatile(" mrs %0, ipsr \n" : "=r"(ipsr) :: "memory");
     return (ipsr != 0U) ? RTOS_TRUE : RTOS_FALSE;
-}
-
-/** @brief 进入临界区(宏形式, 兼容既有调用)。 */
-#define RTOS_PORT_ENTER_CRITICAL() rtos_port_enter_critical()
-
-/** @brief 退出临界区(宏形式, 兼容既有调用)。 */
-#define RTOS_PORT_EXIT_CRITICAL() rtos_port_exit_critical()
-
-/* For synchronous leaf operations that never call the scheduler or a callback.
- * The saved state belongs to this invocation and does not use shared nesting. */
-static inline uint32_t rtos_port_enter_local_critical(void)
-{
-    uint32_t mask;
-#if RTOS_CONFIG_USE_BASEPRI
-    uint32_t primask;
-    __asm volatile("mrs %0, primask\n"
-                   "cpsid i\n"
-                   "mrs %1, basepri\n"
-                   "msr basepri_max, %2\n"
-                   "isb\n"
-                   "msr primask, %0\n"
-                   : "=&r"(primask), "=&r"(mask)
-                   : "r"(RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY)
-                   : "memory");
-#else
-    __asm volatile("mrs %0, primask\n"
-                   "cpsid i\n" : "=r"(mask) :: "memory");
-#endif
-    return mask;
-}
-
-static inline void rtos_port_exit_local_critical(uint32_t mask)
-{
-#if RTOS_CONFIG_USE_BASEPRI
-    uint32_t primask;
-    __asm volatile("mrs %0, primask\n"
-                   "cpsid i\n"
-                   "msr basepri, %1\n"
-                   "msr primask, %0\n"
-                   "isb\n"
-                   : "=&r"(primask) : "r"(mask) : "memory");
-#else
-    __asm volatile("msr primask, %0\n"
-                   "isb\n" :: "r"(mask) : "memory");
 #endif
 }
 
+#if RTOS_CONFIG_USE_DIAG
+/** @brief 仅由配对临界区宏调用，原始屏蔽原语保持独立。 */
+uint32_t rtos_diag_lock(const char *file, uint32_t line, rtos_bool_t local);
+
+/** @brief 先结束计时，再恢复屏蔽。恢复后可能已发生任务切换。 */
+void rtos_diag_unlock(uint32_t saved, rtos_bool_t local);
+
+#if defined(__FILE_NAME__)
+#define RTOS_DIAG_FILE __FILE_NAME__
+#else
+#define RTOS_DIAG_FILE __FILE__
+#endif
+#define RTOS_PORT_ENTER_LOCAL_CRITICAL() rtos_diag_lock(RTOS_DIAG_FILE, __LINE__, RTOS_TRUE)
+#define RTOS_PORT_EXIT_LOCAL_CRITICAL(mask) rtos_diag_unlock((mask), RTOS_TRUE)
+#define RTOS_PORT_ENTER_CRITICAL() ((void)rtos_diag_lock(RTOS_DIAG_FILE, __LINE__, RTOS_FALSE))
+#define RTOS_PORT_EXIT_CRITICAL() rtos_diag_unlock(0U, RTOS_FALSE)
+#else
 #define RTOS_PORT_ENTER_LOCAL_CRITICAL() rtos_port_enter_local_critical()
 #define RTOS_PORT_EXIT_LOCAL_CRITICAL(mask) rtos_port_exit_local_critical(mask)
+#define RTOS_PORT_ENTER_CRITICAL() rtos_port_enter_critical()
+#define RTOS_PORT_EXIT_CRITICAL() rtos_port_exit_critical()
+#endif
 
 /** @brief 中断上下文判断(宏形式, 兼容既有调用)。 */
 #define RTOS_PORT_IN_ISR() rtos_port_in_isr()
@@ -206,9 +272,10 @@ static inline void rtos_port_exit_local_critical(uint32_t mask)
 /** @brief 栈数据单元类型(Cortex-M 为 32 位)。 */
 typedef uint32_t rtos_stack_t;
 
-/** @brief 栈对齐掩码(8 字节对齐)。 */
+/** @brief 栈对齐掩码，Cortex-M 为 8 字节，ESP 为 16 字节。 */
 #define RTOS_PORT_STACK_ALIGN_MASK ((rtos_stack_t)(RTOS_CONFIG_STACK_ALIGNMENT - 1U))
 
+#if !RTOS_PORT_ESP
 /** @brief EXC_RETURN: bit2=1 使用 PSP，bit3=1 返回线程模式。
  *         bit4=1 / 0xFFFFFFFD: 基本硬件帧，8 字(R0-R3/R12/LR/PC/xPSR)。
  *         bit4=0 / 0xFFFFFFED: 扩展硬件帧，26 字(18 字 FP + 8 字核心寄存器)。
@@ -223,6 +290,8 @@ typedef uint32_t rtos_stack_t;
 #define RTOS_PORT_EXC_RETURN_WITH_FPU (0xFFFFFFEDUL)
 #endif
 
+#endif
+
 /* ============================== 移植层函数声明 ============================== */
 
 /**
@@ -233,7 +302,7 @@ typedef uint32_t rtos_stack_t;
  * @param arg          传递给任务的参数。
  * @return 初始化后的栈指针(指向应保存的最低地址)。
  *
- * @details 在栈中按以下布局(低地址 -> 高地址)构造伪现场:
+ * @details ESP 使用各自的异常返回帧。Cortex-M 在栈中按以下布局(低地址 -> 高地址)构造伪现场:
  *            [R3 填充][EXC_RETURN][R4..R11][(S16..S31)][R0..R3|R12|LR|PC|xPSR]
  *            ^返回 sp                                          ^栈顶
  *          压栈顺序(高地址 -> 低地址，使用 *--sp):
@@ -246,19 +315,19 @@ rtos_stack_t *rtos_port_init_stack(rtos_stack_t *stack_top, uint32_t stack_size,
                                    rtos_task_func_t entry, void *arg);
 
 /**
- * @brief 触发上下文切换(请求 PendSV)。
- * @details 设置 ICSR.PENDSVSET 位，PendSV 优先级最低，会在所有中断退出后执行。
+ * @brief 请求上下文切换。
+ * @details Cortex-M 设置 ICSR.PENDSVSET。ESP 在线程恢复中断或 IRQ 结束时提交。
  */
 void rtos_port_context_switch(void);
 
 /**
  * @brief 从首个任务启动(不再返回)。
- * @details 主线端口触发 SVC。基线端口在 PRIMASK 下安装 PSP 后直接跳入任务。
+ * @details Cortex-M 主线触发 SVC，基线直接跳入任务。ESP 通过异常返回安装初始帧。
  */
 void rtos_port_start_first_task(void) __attribute__((noreturn));
 
 /**
- * @brief 启动调度器: 使能 FPU 惰性堆栈, 配置 SysTick 周期中断。
+ * @brief 端口内部准备时基和异常处理，调用者须已阻止中断进入。
  * @details 中断优先级由用户工程配置(见移植文档), 本函数不设置 PendSV/SysTick 优先级。
  * @note 保留的端口内部入口。非法 Tick 周期触发调试断言，且端口配置保持原值。
  *       应用使用 rtos_start() 取得配置错误码。
@@ -266,10 +335,17 @@ void rtos_port_start_first_task(void) __attribute__((noreturn));
 void rtos_port_start_scheduler(void);
 
 /**
- * @brief SysTick 中断处理函数(由移植层提供，调用内核 Tick 处理)。
+ * @brief 推进一次内核时钟。由 Cortex-M 的 SysTick 或 ESP 的端口时基调用。
  */
 void rtos_port_sys_tick_handler(void);
 
+#if RTOS_PORT_ESP
+/**
+ * @brief 分派端口时基之外的一个 CPU 中断，应用可覆盖弱实现。
+ * @param line CPU 中断号，板级回调必须清除中断源且不能开启中断嵌套。
+ */
+void rtos_esp_irq_handler(uint32_t line);
+#else
 /**
  * @brief PendSV 中断处理函数(由移植层汇编实现上下文切换)。
  */
@@ -284,31 +360,13 @@ void rtos_port_pend_sv_handler(void) __attribute__((naked));
  *          Thread 模式下 BX 到 EXC_RETURN 魔数值会触发 HardFault。
  */
 void rtos_port_svc_handler(void) __attribute__((naked));
+#endif
 
 /** @brief 关闭全局中断。 */
 void rtos_port_disable_interrupts(void);
 
 /** @brief 开启全局中断。 */
 void rtos_port_enable_interrupts(void);
-
-/**
- * @brief [guard G-3] 返回当前激活中断的 NVIC 优先级(高位对齐的寄存器值)。
- * @details 线程模式返回 0。用于 ISR-API 入口断言: 优先级数值高于
- *          MAX_SYSCALL(即数值 < 0x50)的中断违规调用内核 API 时,
- *          BASEPRI 屏蔽失效, 会静默破坏内核数据结构(FreeRTOS 的
- *          vPortValidateInterruptPriority 等价物)。
- */
-uint32_t rtos_port_isr_priority(void);
-
-/**
- * @brief 获取当前中断优先级屏蔽后的允许状态(用于 ISR 内核调用保护)。
- */
-uint32_t rtos_port_get_interrupt_mask(void);
-
-/**
- * @brief 设置中断屏蔽级别。
- */
-void rtos_port_set_interrupt_mask(uint32_t mask);
 
 /**
  * @brief 原子化的临界区计数读取(用于断言 ISR 中不可调用阻塞 API)。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read BitRTOS contracts and check C application sources, Python 3.9+."""
+"""Check BitRTOS contracts, application code and build artifacts, Python 3.9+."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,9 @@ import re
 import sys
 
 import bitrtos_contracts as contracts
+import bitrtos_diagnose as diagnostics
+import bitrtos_resources as resources
+import bitrtos_storage as storage
 import bitrtos_usage as usage
 
 
@@ -43,18 +46,24 @@ def primary_source(text: str) -> str:
     name = None
     active = False
     lines = []
+    position = 0
     for line in text.splitlines():
         match = marker.match(line)
         if match:
             name = name or match[2]
             active = match[2] == name
-            n = int(match[1])
-            if active and n > 1000000:
+            position = max(0, int(match[1]) - 1)
+            if active and (position >= 1000000 or position < len(lines) - 1):
                 raise ValueError("unsupported line marker")
-            if active and n > len(lines):
-                lines.extend([""] * (n - 1 - len(lines)))
         elif active:
-            lines.append(line)
+            # GCC can surround several expansions within one C line by
+            # repeated markers. Do not shift the rest of the source file.
+            if position < len(lines):
+                lines[position] += " " + line
+            else:
+                lines.extend([""] * (position - len(lines)))
+                lines.append(line)
+            position += 1
     if name is None:
         raise ValueError("expected GCC -E line markers in .i file, omit -P")
     return "\n".join(lines)
@@ -94,7 +103,7 @@ def _lookup(entries: dict, name: str, config: dict) -> dict:
             if pattern.search(line):
                 examples.append(f"examples/{file.name}:{i}")
     requirements = {}
-    for rule in row.get("requires", []):
+    for rule in row.get("requires", []) + row.get("effective_when", []):
         key, _, value = rule.partition("=")
         requirements[rule] = (
             config[key] == int(value) if key in config else None
@@ -103,20 +112,49 @@ def _lookup(entries: dict, name: str, config: dict) -> dict:
         "entry": row,
         "text": contracts.sections(entries)[name],
         "requirements": requirements,
+        "parameter_limits": storage.limits(row.get("contract", {}), config),
         "examples": examples,
     }
 
 
 def _execute(args: argparse.Namespace) -> dict:
+    if args.command == "diagnose":
+        return diagnostics.diagnose(args.log, args.budget_us)
+    artifact = None
+    if args.command == "resources" or (
+        args.command == "check"
+        and any((args.elf, args.budget, args.baseline, args.stack_usage))
+    ):
+        artifact = resources.inspect(
+            args.elf, args.budget, args.baseline, args.stack_usage, args.strict
+        )
+        if args.command == "resources":
+            return artifact
     index = contracts.read_json(contracts.INDEX)
     entries = contracts.validate(index)
     config = contracts.configuration(args.defines, args.define)
+    if artifact and args.defines:
+        machine = (
+            "riscv"
+            if "__riscv" in config
+            else "xtensa"
+            if "__XTENSA__" in config
+            else "arm"
+        )
+        if artifact["image"]["machine"] != machine:
+            raise ValueError(f"macro snapshots target {machine}, ELF differs")
+        if config["RTOS_CONFIG_USE_HEAP"] == 0:
+            resources.check_kernel_heap(artifact)
     data = {
         "schema_version": 1,
         "command": args.command,
         "status": "PASS",
         "symbols": len(entries),
         "contracts": index["contract_count"],
+        "coverage": {
+            kind: sum(e["classification"] == kind for e in entries.values())
+            for kind in contracts.CONTRACT_CLASSES
+        },
         "config": config,
         "snapshots": [str(p) for p in args.defines],
         "errors": [],
@@ -153,6 +191,7 @@ def _execute(args: argparse.Namespace) -> dict:
                 roots,
                 config,
                 set(args.transfer_queue),
+                require_capacity=args.require_capacity,
             )
         )
         data["stage"] = "source"
@@ -171,15 +210,23 @@ def _execute(args: argparse.Namespace) -> dict:
         ]
         data["not_run"] = ["compile", "link", "emulator", "hardware"]
         data["strict"] = args.strict
-        if any(f["severity"] == "error" for f in data["findings"]):
-            data["status"] = "FAIL"
-        elif data["findings"]:
-            data["status"] = "REVIEW"
+        data["status"] = resources.status(data["findings"])
+        if artifact:
+            data["source_status"] = data["status"]
+            data["resources"] = artifact
+            data["stage"] = "source+artifact"
+            data["status"] = resources.status(
+                data["findings"] + artifact["findings"]
+            )
     return data
 
 
 def _print(data: dict) -> None:
-    if "entry" in data:
+    if data["command"] == "diagnose":
+        print(diagnostics.render(data))
+    elif data["command"] == "resources":
+        print(resources.render(data))
+    elif "entry" in data:
         entry = data["entry"]
         print(f"{entry['document']}#{entry['anchor']}")
         print(data["text"])
@@ -188,6 +235,8 @@ def _print(data: dict) -> None:
         print("结构化约束", entry.get("contract", "未收录"))
         if data["requirements"]:
             print("配置要求", data["requirements"])
+        if data["parameter_limits"]:
+            print("可检查的参数范围", data["parameter_limits"])
         if data["examples"]:
             print("示例", *data["examples"])
     elif "matches" in data:
@@ -200,12 +249,21 @@ def _print(data: dict) -> None:
                 f"{item['rule']} {path} {item['message']} {item['document']}"
             )
         print(
-            f"{data['status']} source files={data['files']} "
+            f"{data.get('source_status', data['status'])} source files={data['files']} "
             f"functions={data['functions']} findings={len(data['findings'])} "
             f"contracts={data['contracts']}/{data['symbols']}"
         )
         if data["other_apis"]:
             print("仅有文档或配置检查的调用", *data["other_apis"])
+        for row in data["capacities"]:
+            if row["status"] == "UNRESOLVED":
+                print(
+                    f"{row['path']}:{row['line']} 容量未知 "
+                    f"{row['api']} {row['buffer']}"
+                )
+        if "resources" in data:
+            print(resources.render(data["resources"]))
+            print(data["status"], data["stage"])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -217,10 +275,18 @@ def main(argv: list[str] | None = None) -> int:
         ("list", "按名称前缀检索"),
         ("check", "检查应用源文件或目录"),
         ("verify", "核对参考版本、文档锚点和随附示例"),
+        ("resources", "检查已链接 ELF 分区、增长、堆符号和 GCC 单帧栈预算"),
+        ("diagnose", "分析一份 BD1 诊断窗口的临界区和业务时延"),
     ]:
         sub = commands.add_parser(name, help=text)
         sub.add_argument("--json", action="store_true")
-        sub.set_defaults(define=[], defines=[], irq=[], transfer_queue=[])
+        sub.set_defaults(
+            define=[],
+            defines=[],
+            irq=[],
+            transfer_queue=[],
+            require_capacity=False,
+        )
         if name in ("check", "lookup"):
             sub.add_argument(
                 "-D",
@@ -240,8 +306,35 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("prefix", nargs="?", default="")
             sub.add_argument("--checked", action="store_true")
         else:
+            if name in ("check", "resources"):
+                sub.add_argument(
+                    "elf" if name == "resources" else "--elf",
+                    type=pathlib.Path,
+                    help="最终链接的 32 位小端 ELF",
+                )
+                sub.add_argument(
+                    "--budget", type=pathlib.Path, help="目标存储区域和资源上限 JSON"
+                )
+                sub.add_argument(
+                    "--baseline", type=pathlib.Path, help="同一目标的基线 ELF"
+                )
+                sub.add_argument(
+                    "--stack-usage",
+                    type=pathlib.Path,
+                    action="append",
+                    default=[],
+                    help="GCC .su 文件或目录，可重复",
+                )
+            if name == "diagnose":
+                sub.add_argument("log", type=pathlib.Path)
+                sub.add_argument("--budget-us", type=int, help="业务链预算，正整数微秒")
             if name == "check":
                 sub.add_argument("paths", type=pathlib.Path, nargs="+")
+                sub.add_argument(
+                    "--require-capacity",
+                    action="store_true",
+                    help="无法核对缓冲区容量时也判为失败",
+                )
                 sub.add_argument(
                     "--irq", action="append", metavar="NAME[:LOGICAL_PRIORITY]"
                 )

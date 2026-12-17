@@ -36,6 +36,8 @@ typedef uint32_t rtos_event_bits_t;
  */
 struct rtos_event {
     uint8_t is_initialized;
+    uint8_t is_uniform; /**< 非零保证等待者的完整掩码和模式相同。 */
+    uint16_t wait_interest; /**< 折叠等待掩码的并集上界，仅用于排除无关置位。 */
     volatile rtos_event_bits_t bits; /**< 当前标志位。 */
     rtos_wait_node_t *wait_head; /**< 等待链(按优先级有序, 一次 set 可唤醒多个等待者)。 */
 };
@@ -71,6 +73,10 @@ rtos_event_bits_t rtos_event_clear(rtos_event_t *event, rtos_event_bits_t bits);
  */
 rtos_event_bits_t rtos_event_wait(rtos_event_t *event, rtos_event_bits_t bits, uint32_t mode,
                                   rtos_tick_t timeout);
+
+/** @brief 仅限线程。共享截止时间的事件等待。到期返回当时的快照，调用者仍须检查条件。 */
+rtos_event_bits_t rtos_event_wait_until(rtos_event_t *event, rtos_event_bits_t bits,
+                                       uint32_t mode, rtos_deadline_t deadline);
 
 /** @brief 获取当前标志位。 */
 rtos_event_bits_t rtos_event_get(const rtos_event_t *event);

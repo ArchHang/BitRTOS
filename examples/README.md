@@ -7,13 +7,16 @@
 第一次接入可先照 [最小静态任务](../docs/README.md#最小静态任务) 配好时基和异常，
 再用 [handbook.c](handbook.c) 串起生产者、队列和消费者。
 
+[resources-f446re.json](resources-f446re.json) 供主机端 `resources` 和 `check --elf` 使用，不参与编译。移植时先核对链接脚本和预留空间，再按[资源检查指南](../docs/README.md#resource-checks)设置上限和增长预算。
+
 | 文件 | 用途及调用前提 |
 |---|---|
 | [handbook.c](handbook.c) | 一次启动的queue/mutex/event业务链、周期任务及替代启动；下文说明其失败/寿命协议 |
-| [task_notify.c](task_notify.c) | `rtos_init`后创建持久静态worker；创建返回OK后才能公布其地址、使能会通知它的IRQ；VALUE通知代表最新值，重复到达可合并/覆盖，不保证逐条消费 |
+| [task_notify.c](task_notify.c) | 在 `rtos_init` 后创建静态任务，成功后再启用使用安全句柄的 IRQ。VALUE 通知只保留最新值。`ai_example_forward_until` 用同一份预算收发两个字队列，发送失败时保留已取出的消息供重试。 |
 | [ipc.c](ipc.c) | queue/sem/mutex/event各自初始化一次后再发布；普通等待及mutex更新在运行任务中调用；`*_from_irq`必须在合法系统调用IRQ，或由合法任务调用。另含 `ai_example_sample_*` 单核采样示例，先初始化，再由唯一合法 IRQ 写入、唯一任务按批次取走，满 64 项时拒绝新样本。见[使用约束](../docs/README.md#采样中断频繁时如何减少逐条唤醒) |
 | [memory.c](memory.c) | `RTOS_CONFIG_USE_HEAP=1` 时提供堆示例，函数内完成借还。固定池用法在无堆模式下也可用，池和底层数组保持有效，池只初始化一次 |
 | [timer.c](timer.c) | 定时器子系统已初始化，配置开启时`rtos_init`会自动完成；关闭该自动初始化时须先显式调用`rtos_timer_init`；对象/回调参数终身有效，delete后不立即释放或重建 |
+| [diagnostics.c](diagnostics.c) | 开启 `RTOS_CONFIG_USE_DIAG` 时，任务冻结窗口后调用 `ai_example_diag_export`。回调同步复制数据，终端或 AI 用 [diagnose](../docs/README.md#diagnostic-window) 还原各阶段。 |
 | [observation.c](observation.c) | 正常任务读取perf输出，检查每次状态；两份快照不是联合事务；临界区示例不阻塞、不打印，保持成对退出 |
 | [usb.c](usb.c) | 板级时钟/引脚/IRQ/设备栈初始化及真实主机连接由业务完成；函数返回实际字节数，调用者核对是否完整；关闭配置的示例返回0，不表示USB成功 |
 

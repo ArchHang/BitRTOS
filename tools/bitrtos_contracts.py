@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 INDEX = ROOT / "docs/api_index.json"
 API = ROOT / "docs/api.md"
 _CONFIG = {
+    "USE_DIAG",
     "USE_HEAP",
     "USE_DYNAMIC_TASKS",
     "NVIC_PRIO_BITS",
@@ -17,6 +18,22 @@ _CONFIG = {
     "PROFILE",
 }
 _REQUIRED = {"RTOS_CONFIG_" + key for key in _CONFIG}
+_SWITCHES = {
+    "RTOS_CONFIG_" + key
+    for key in (
+        "MPU_STACK_GUARD",
+        "USE_USB",
+        "USB_USE_HID",
+        "USB_USE_MSC",
+        "USE_PERF_MONITOR",
+        "PERF_HOTPATH_STATS",
+    )
+}
+_OPTIONAL = _SWITCHES | {
+    "RTOS_CONFIG_MAX_PRIORITIES",
+    "RTOS_CONFIG_MINIMAL_STACK_SIZE",
+}
+CONTRACT_CLASSES = ("application", "public", "osal-adapter")
 # Defined in rtos_usb.h only. Missing in a non-USB unit is legitimate.
 _USB_LOCAL = {
     "RTOS_CONFIG_USB_" + key
@@ -29,7 +46,14 @@ _USB_LOCAL = {
     )
 }
 _ENUMS = {
-    "irq": {"forbidden", "syscall", "zero_wait", "other_task"},
+    "irq": {
+        "forbidden",
+        "syscall",
+        "zero_wait",
+        "other_task",
+        "observe",
+        "irq_entry",
+    },
     "transfer": {"borrow_block", "return_block", "copy_item", "receive_copy"},
     "lifetime": {
         "task_delete",
@@ -40,7 +64,24 @@ _ENUMS = {
         "fence_poll",
     },
 }
-_UNITS = {"ticks", "absolute_tick", "ms", "words32", "bytes", "items"}
+_UNITS = {
+    "ticks",
+    "absolute_tick",
+    "deadline",
+    "ms",
+    "words32",
+    "bytes",
+    "items",
+    "clock_units",
+}
+_BOUNDS = {
+    "positive",
+    "priority",
+    "period",
+    "budget",
+    "stack_words",
+    "at_most_max_cnt",
+}
 
 
 def _unique(pairs: list) -> dict:
@@ -76,7 +117,15 @@ def parameters(entry: dict) -> list[str]:
 def _check_policy(entry: dict) -> None:
     name = entry["name"]
     policy = entry["contract"]
-    allowed = set(_ENUMS) | {"wait", "units", "check_result", "self", "retain"}
+    allowed = set(_ENUMS) | {
+        "wait",
+        "units",
+        "check_result",
+        "self",
+        "retain",
+        "storage",
+        "bounds",
+    }
     if not isinstance(policy, dict) or not policy or set(policy) - allowed:
         raise ValueError(f"{name}: unknown or empty contract")
     for key, values in _ENUMS.items():
@@ -92,12 +141,40 @@ def _check_policy(entry: dict) -> None:
         raise ValueError(f"{name}: invalid retained arguments")
     params = set(parameters(entry))
     referenced = set(units) | set(retained)
+    bounds = policy.get("bounds", {})
+    if not isinstance(bounds, dict) or set(bounds.values()) - _BOUNDS:
+        raise ValueError(f"{name}: unsupported bounds")
+    referenced.update(bounds)
+    if "at_most_max_cnt" in bounds.values():
+        referenced.add("max_cnt")
+    if "storage" in policy:
+        layout = policy["storage"]
+        keys = {"buffer", "element", "count"}
+        if not isinstance(layout, dict) or set(layout) - {"align"} != keys:
+            raise ValueError(f"{name}: invalid storage formula")
+        if layout.get("align", 1) not in (1, 4):
+            raise ValueError(f"{name}: unsupported storage alignment")
+        referenced.update([layout["buffer"], layout["count"]])
+        element = layout["element"]
+        if isinstance(element, str):
+            referenced.add(element)
+            if units.get(element) != "bytes":
+                raise ValueError(f"{name}: element must be in bytes")
+        elif type(element) is not int or element not in (1, 4):
+            raise ValueError(f"{name}: invalid storage element")
+        expected = (
+            "items"
+            if isinstance(element, str)
+            else ("bytes" if element == 1 else "words32")
+        )
+        if units.get(layout["count"]) != expected:
+            raise ValueError(f"{name}: inconsistent storage count unit")
     if "self" in policy:
         referenced.add(policy["self"])
     wait = policy.get("wait")
     if wait is not None and wait not in ("always", "timer_command"):
         referenced.add(wait)
-        if units.get(wait) not in ("ticks", "ms"):
+        if units.get(wait) not in ("ticks", "ms", "deadline"):
             raise ValueError(f"{name}: missing wait unit")
     if policy.get("irq") == "zero_wait" and wait not in params:
         raise ValueError(f"{name}: missing IRQ wait parameter")
@@ -124,8 +201,15 @@ def validate(index: dict) -> dict[str, dict]:
             raise ValueError(f"{name}: duplicate symbol or bad location")
         if "contract" in entry:
             _check_policy(entry)
-        for requirement in entry.get("requires", []):
-            if not re.fullmatch(r"RTOS_CONFIG_\w+=[01]", requirement):
+        elif entry["classification"] in CONTRACT_CLASSES:
+            raise ValueError(f"{name}: missing public contract")
+        for requirement in entry.get("requires", []) + entry.get(
+            "effective_when", []
+        ):
+            if (
+                not re.fullmatch(r"RTOS_CONFIG_\w+=[01]", requirement)
+                or requirement.split("=")[0] not in _REQUIRED | _SWITCHES
+            ):
                 raise ValueError(f"{name}: unsupported requirement")
         entries[name] = entry
     count = sum("contract" in entry for entry in entries.values())
@@ -189,16 +273,48 @@ def _integer(value: str, macros: dict[str, str]) -> int:
     raise ValueError(f"unresolved macro value: {value}")
 
 
+def _setting(raw: str, macros: dict, profile: int) -> int:
+    """Recognize shipped profile tests without evaluating project C code."""
+    expr = re.sub(r"\s+", "", raw)
+    if expr == "((RTOS_CONFIG_PROFILE==0)||(RTOS_CONFIG_PROFILE>=3))":
+        return int(profile == 0 or profile >= 3)
+    compare = re.fullmatch(
+        r"\(RTOS_CONFIG_PROFILE(==|!=)(RTOS_PROFILE_\w+)\)", expr
+    )
+    if compare:
+        equals = profile == _integer(compare[2], macros)
+        return int(equals if compare[1] == "==" else not equals)
+    return _integer(raw, macros)
+
+
 def _snapshot(path: pathlib.Path) -> tuple[dict, dict]:
     text = path.read_text(encoding="utf-8-sig")
     macros = _unique(
         re.findall(r"(?m)^#define[ \t]+(\w+)[ \t]+([^\n]+)$", text)
     )
-    missing = _REQUIRED - macros.keys()
+    required = _REQUIRED
+    if "RTOS_CONFIG_USE_DIAG" not in macros:
+        required = required - {"RTOS_CONFIG_USE_DIAG"}
+    esp = _integer(macros.get("RTOS_PORT_ESP", "0"), macros)
+    if esp:
+        if esp != 1 or ("__riscv" in macros) == ("__XTENSA__" in macros):
+            raise ValueError(f"{path}: inconsistent ESP target")
+        required = required - {
+            "RTOS_CONFIG_NVIC_PRIO_BITS",
+            "RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY",
+        }
+    missing = required - macros.keys()
     if missing:
         raise ValueError(f"{path}: missing {sorted(missing)}")
-    values = {k: _integer(macros[k], macros) for k in sorted(_REQUIRED)}
-    if "__NVIC_PRIO_BITS" in macros:
+    values = {k: _integer(macros[k], macros) for k in sorted(required)}
+    for key in sorted(_OPTIONAL.intersection(macros)):
+        values[key] = _setting(
+            macros[key], macros, values["RTOS_CONFIG_PROFILE"]
+        )
+    if esp:
+        values["RTOS_PORT_ESP"] = 1
+        values["__riscv" if "__riscv" in macros else "__XTENSA__"] = 1
+    elif "__NVIC_PRIO_BITS" in macros:
         bits = _integer(macros["__NVIC_PRIO_BITS"], macros)
         if bits != values["RTOS_CONFIG_NVIC_PRIO_BITS"]:
             raise ValueError(f"{path}: CMSIS NVIC width mismatch")
@@ -208,6 +324,17 @@ def _snapshot(path: pathlib.Path) -> tuple[dict, dict]:
         k: values.get(k, v)
         for k, v in macros.items()
         if k.startswith(("RTOS_CONFIG_", "__ARM_ARCH_", "__ARM_FP"))
+        or k.startswith(
+            (
+                "__riscv",
+                "__XTENSA",
+                "__XCHAL_",
+                "CONFIG_IDF_TARGET_",
+                "CONFIG_XTAL_FREQ_",
+                "RTOS_ESP_",
+            )
+        )
+        or k == "RTOS_PORT_ESP"
         or k
         in {
             "__ARM_PCS_VFP",
@@ -244,10 +371,19 @@ def configuration(paths: list[pathlib.Path], defines: list[str]) -> dict:
         previous = current
     for item in defines:
         key, _, raw = item.partition("=")
-        if key not in _REQUIRED or key in values:
+        if key not in _REQUIRED | _OPTIONAL or key in values:
             raise ValueError(f"unknown or duplicate option: {key}")
         values[key] = _integer(raw, {})
     heap = values.get("RTOS_CONFIG_USE_HEAP")
+    if not 1 <= values.get("RTOS_CONFIG_MAX_PRIORITIES", 32) <= 32:
+        raise ValueError("expected 1..32 priorities")
+    if values.get("RTOS_CONFIG_MINIMAL_STACK_SIZE", 1) < 1:
+        raise ValueError("invalid minimum stack size")
+    for key in sorted(_SWITCHES.intersection(values)):
+        if values[key] not in (0, 1):
+            raise ValueError(f"{key} must be 0 or 1")
+    if values.get("RTOS_CONFIG_USE_DIAG", 0) not in (0, 1):
+        raise ValueError("RTOS_CONFIG_USE_DIAG must be 0 or 1")
     if heap is not None:
         values.setdefault("RTOS_CONFIG_USE_DYNAMIC_TASKS", heap)
     dynamic = values.get("RTOS_CONFIG_USE_DYNAMIC_TASKS")

@@ -49,6 +49,9 @@ rtos_status_t rtos_mutex_init(rtos_mutex_t *mutex);
  */
 rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout);
 
+/** @brief 仅限线程。允许立即获取或递归获取，预算耗尽且锁被占用时不捐赠优先级。 */
+rtos_status_t rtos_mutex_take_until(rtos_mutex_t *mutex, rtos_deadline_t deadline);
+
 /**
  * @brief 释放互斥锁(递归次数归零后真正释放，触发优先级恢复与唤醒)。
  * @note   不可在中断中调用。

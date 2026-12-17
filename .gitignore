@@ -10,7 +10,10 @@
 /tools/*
 !/tools/bitrtos.py
 !/tools/bitrtos_contracts.py
+!/tools/bitrtos_diagnose.py
 !/tools/bitrtos_usage.py
+!/tools/bitrtos_storage.py
+!/tools/bitrtos_resources.py
 !/docs/
 
 /docs/*

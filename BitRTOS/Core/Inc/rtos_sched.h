@@ -58,7 +58,7 @@ typedef struct rtos_kernel {
 
     uint32_t suspend_depth; /**< Balanced scheduler suspension nesting. */
 
-#if RTOS_CONFIG_USE_PERF_MONITOR
+#if RTOS_CONFIG_PERF_HOTPATH_STATS
     /* ---- 性能监视器字段(条件编译, 关闭时零开销) ---- */
     volatile uint32_t perf_last_switch_cycle; /**< 上次切换的周期计数。 */
     volatile uint32_t perf_pend_cycle; /**< PendSV 挂起时刻周期数。 */
@@ -174,6 +174,55 @@ void rtos_sched_resume(void);
 /** @brief 获取自启动以来的 Tick 数。 */
 rtos_tick_t rtos_sched_get_tick_count(void);
 
+
+/**
+ * @brief 从当前内核 Tick 建立一次等待预算。
+ * @param timeout 有限时长 0..INT32_MAX 或 RTOS_WAIT_FOREVER，其他值按零预算处理。
+ * @return 可在多个 *_until 调用间按值共享的截止时间。
+ */
+static inline rtos_deadline_t rtos_deadline_after(rtos_tick_t timeout)
+{
+    const rtos_tick_t budget = (timeout <= (rtos_tick_t)INT32_MAX || timeout == RTOS_WAIT_FOREVER)
+                                   ? timeout : RTOS_NO_WAIT;
+    const rtos_deadline_t deadline = {rtos_sched_get_tick_count(), budget};
+
+    return deadline;
+}
+
+/**
+ * @brief 将绝对 Tick 转为等待预算。只将前方半圈内的时刻视为未来。
+ * @param tick 绝对时刻，0 和 UINT32_MAX 都是普通 Tick。
+ * @return 当前、已过或正好相隔半圈时返回零预算。
+ */
+static inline rtos_deadline_t rtos_deadline_at(rtos_tick_t tick)
+{
+    const rtos_tick_t now = rtos_sched_get_tick_count();
+    const rtos_tick_t distance = tick - now;
+    const rtos_deadline_t deadline = {now, distance <= (rtos_tick_t)INT32_MAX
+                                               ? distance : RTOS_NO_WAIT};
+
+    return deadline;
+}
+
+/**
+ * @brief 查询同一预算的剩余 Tick。调用者只能将结果用作即时观测。
+ * @param deadline 由 after 或 at 建立的预算，有限预算须在起点后一整圈内使用。
+ * @return 到期为零，永久等待为 RTOS_WAIT_FOREVER，其余为尚可等待的 Tick 数。
+ */
+static inline rtos_tick_t rtos_deadline_remaining(rtos_deadline_t deadline)
+{
+    if (deadline.budget == RTOS_WAIT_FOREVER) {
+        return RTOS_WAIT_FOREVER;
+    }
+
+    const rtos_tick_t elapsed = rtos_sched_get_tick_count() - deadline.start;
+
+    if (deadline.budget > (rtos_tick_t)INT32_MAX || elapsed >= deadline.budget) {
+        return RTOS_NO_WAIT;
+    }
+
+    return deadline.budget - elapsed;
+}
 /** @brief 获取调度器状态。 */
 rtos_sched_state_t rtos_sched_get_state(void);
 

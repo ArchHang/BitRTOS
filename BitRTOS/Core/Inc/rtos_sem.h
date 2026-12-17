@@ -52,6 +52,9 @@ rtos_status_t rtos_sem_init(rtos_sem_t *sem, uint32_t init_cnt, uint32_t max_cnt
  */
 rtos_status_t rtos_sem_take(rtos_sem_t *sem, rtos_tick_t timeout);
 
+/** @brief 仅限线程。先尝试取令牌，须阻塞时在登记等待的临界区内折算剩余时间。 */
+rtos_status_t rtos_sem_take_until(rtos_sem_t *sem, rtos_deadline_t deadline);
+
 /**
  * @brief 释放信号量(可在中断中调用)。
  */

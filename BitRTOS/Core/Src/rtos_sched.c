@@ -49,9 +49,6 @@ static rtos_tcb_t s_idle_tcb;
 /** @brief 空闲任务栈。 */
 static rtos_stack_t s_idle_stack[RTOS_CONFIG_IDLE_TASK_STACK_SIZE];
 
-/** @brief 任务 ID 分配计数器。 */
-static uint32_t s_next_task_id = 1U;
-
 #if !RTOS_CONFIG_USE_PREEMPTION
 /* A cooperative yield grants one dispatch at PendSV, even if an IRQ changes
  * the candidate after the request. The permission is separate from next_tcb. */
@@ -398,7 +395,6 @@ rtos_status_t rtos_sched_init(void)
         return st;
     }
     rtos_kernel.idle_tcb = &s_idle_tcb;
-    s_next_task_id = 2U; /* 1 已给 idle */
     return RTOS_OK;
 }
 
@@ -730,11 +726,4 @@ void rtos_sched_context_switch(void)
 {
     /* 保留公共 void 调用约定；移植层直接使用内部入口的 TCB 返回值。 */
     (void)rtos_sched_commit_context_switch();
-}
-
-/* ============================== 分配任务 ID(内部接口) ============================== */
-
-uint32_t rtos_internal_alloc_task_id(void)
-{
-    return s_next_task_id++;
 }

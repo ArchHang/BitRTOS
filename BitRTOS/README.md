@@ -28,13 +28,16 @@ BitRTOS/
 ├── Services/
 │   ├── rtos_timer.c               # 软件定时器命令队列和服务任务
 │   ├── rtos_watchdog.c            # 业务进度和锁存超时检查
+│   ├── rtos_diag.c                # 可裁剪的临界区、业务标记与时基诊断
 │   └── rtos_perf.c                # DWT 记账、观察注册表和统计查询
 ├── USB/
 │   ├── rtos_usb_osal.c            # RTOS 句柄封装、对象池、USB 堆与 usb_osal_*
 │   ├── rtos_usb_device.c          # 复合设备描述符、CDC/HID、F446 FIFO 策略
 │   └── rtos_usb_msc.c             # MSC RAM 盘后端与扇区统计
 ├── Port/                          # 处理器选型与移植说明
-│   └── GCC/ARM_*/port.c            # 每个目标一份完整实现，按需复制一份
+│   ├── GCC/ARM_*/port.c            # 按 Cortex-M 内核和浮点 ABI 选择
+│   ├── GCC/ESP_RV32/port.c         # ESP32-C2/C3/C6/H2 主核
+│   └── GCC/ESP_XTENSA/port.c       # ESP32/S2/S3 窗口 ABI，单应用核
 └── lib/third/CherryUSB/           # 裁剪后的第三方设备栈及 DWC2 驱动
 ```
 

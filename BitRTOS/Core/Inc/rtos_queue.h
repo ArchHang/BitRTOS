@@ -63,6 +63,10 @@ rtos_status_t rtos_queue_init(rtos_queue_t *queue, void *storage, uint32_t item_
 rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t timeout,
                               rtos_bool_t to_front);
 
+/** @brief 仅限线程。共享截止时间的队列发送，直传及队首插入规则同 rtos_queue_send。 */
+rtos_status_t rtos_queue_send_until(rtos_queue_t *queue, const void *item,
+                                    rtos_deadline_t deadline, rtos_bool_t to_front);
+
 /**
  * @brief 接收消息(队首)。
  * @param queue    队列。
@@ -70,6 +74,9 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
  * @param timeout  超时。ISR 中必须为 RTOS_NO_WAIT。
  */
 rtos_status_t rtos_queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t timeout);
+
+/** @brief 仅限线程。共享截止时间的队列接收。超时不改写输出缓冲区。 */
+rtos_status_t rtos_queue_recv_until(rtos_queue_t *queue, void *item, rtos_deadline_t deadline);
 
 /** @brief 查询当前消息数。 */
 uint32_t rtos_queue_get_count(const rtos_queue_t *queue);

@@ -66,7 +66,11 @@ __attribute__((weak)) void rtos_idle_hook(void)
 #if RTOS_CONFIG_TICKLESS_IDLE
     rtos_internal_port_idle_sleep();
 #else
+#if defined(__XTENSA__)
+    __asm volatile("waiti 0" ::: "memory");
+#else
     __asm volatile("wfi");
+#endif
 #endif
 }
 

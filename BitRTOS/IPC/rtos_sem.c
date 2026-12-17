@@ -45,8 +45,8 @@ rtos_status_t rtos_sem_init(rtos_sem_t *sem, uint32_t init_cnt, uint32_t max_cnt
 
 /* Specialize the regular path without generation checks. */
 static inline __attribute__((always_inline)) rtos_status_t sem_take(
-    rtos_sem_t *sem, rtos_tick_t timeout, const volatile uint32_t *generation,
-    uint32_t expected_generation)
+    rtos_sem_t *sem, rtos_tick_t timeout, const rtos_deadline_t *deadline,
+    const volatile uint32_t *generation, uint32_t expected_generation)
 {
     if (sem == NULL) {
         return RTOS_ERR_NULL;
@@ -78,6 +78,10 @@ static inline __attribute__((always_inline)) rtos_status_t sem_take(
         sem->count--;
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_OK;
+    }
+
+    if (deadline != NULL) {
+        timeout = rtos_deadline_remaining(*deadline);
     }
 
     /* 无资源且不等待 */
@@ -112,14 +116,19 @@ static inline __attribute__((always_inline)) rtos_status_t sem_take(
 
 rtos_status_t rtos_sem_take(rtos_sem_t *sem, rtos_tick_t timeout)
 {
-    return sem_take(sem, timeout, NULL, 0U);
+    return sem_take(sem, timeout, NULL, NULL, 0U);
 }
 
-rtos_status_t rtos_internal_sem_take_guarded(rtos_sem_t *sem, rtos_tick_t timeout,
+rtos_status_t rtos_sem_take_until(rtos_sem_t *sem, rtos_deadline_t deadline)
+{
+    return sem_take(sem, RTOS_WAIT_FOREVER, &deadline, NULL, 0U);
+}
+
+rtos_status_t rtos_internal_sem_take_guarded(rtos_sem_t *sem, rtos_deadline_t deadline,
                                             const volatile uint32_t *generation,
                                             uint32_t expected_generation)
 {
-    return sem_take(sem, timeout, generation, expected_generation);
+    return sem_take(sem, RTOS_WAIT_FOREVER, &deadline, generation, expected_generation);
 }
 
 void rtos_internal_sem_cancel_waiters(rtos_sem_t *sem)

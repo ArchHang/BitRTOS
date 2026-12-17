@@ -47,7 +47,11 @@ enum {
     TASK_REGISTRY_BUCKET_COUNT = RTOS_CONFIG_TASK_REGISTRY_BUCKETS,
     /* 初始帧、FPU 异常现场及进入任务后的调用余量，单位为 32 位栈字。 */
     /* 保护区含向上对齐间隙，最多额外消耗 15 个字。 */
+#if RTOS_PORT_ESP
+    TASK_MIN_STACK_WORDS = RTOS_CONFIG_MINIMAL_STACK_SIZE,
+#else
     TASK_MIN_STACK_WORDS = RTOS_CONFIG_MPU_STACK_GUARD ? 112U : 96U,
+#endif
     /* 限制 Idle 栈临时开销，不随性能登记表容量增长。 */
     TASK_STACK_AUDIT_BATCH = 4U,
 };
@@ -55,6 +59,7 @@ enum {
 typedef struct task_create_config {
     rtos_tcb_t *tcb;
     rtos_stack_t *stack_buffer;
+    rtos_task_handle_t *handle_out;
     rtos_task_func_t entry;
     void *arg;
     const char *name;
@@ -64,6 +69,13 @@ typedef struct task_create_config {
 } task_create_config_t;
 
 static rtos_tcb_t *s_task_registry[TASK_REGISTRY_BUCKET_COUNT];
+static uint32_t s_last_task_id;
+static uint16_t s_task_epoch;
+
+#if RTOS_CONFIG_CHECK_FOR_STACK_OVERFLOW
+/* 仅 Idle 启动巡检。游标与任务注销共用临界区，不跨窗口借用已移除的节点。 */
+static rtos_tcb_t *s_audit_next;
+#endif
 
 static inline uint32_t task_registry_bucket(const rtos_tcb_t *tcb)
 {
@@ -132,6 +144,49 @@ rtos_bool_t rtos_internal_task_is_live(const rtos_tcb_t *tcb)
     return RTOS_FALSE;
 }
 
+/* 句柄只携带桶号和本次启动内不重复的身份值。绝不解引用外部传入的旧地址。 */
+static rtos_task_handle_t task_identity(const rtos_tcb_t *task)
+{
+    const rtos_task_handle_t handle = {
+        .task_id = task->task_id,
+        .epoch = task->task_epoch,
+        .bucket = task_registry_bucket(task),
+    };
+
+    return handle;
+}
+
+/* 调用方已进入本次操作的临界区。返回的任务指针不得带出保护区重新操作。 */
+static rtos_status_t task_lookup_handle(rtos_tcb_t **task, const rtos_task_handle_t *handle)
+{
+    const uint32_t bucket = handle->bucket;
+
+    if (handle->task_id == 0U || bucket >= TASK_REGISTRY_BUCKET_COUNT) {
+        return RTOS_ERR_PARAM;
+    }
+
+    for (rtos_tcb_t *node = s_task_registry[bucket]; node != NULL; node = node->next_all) {
+        if (node->task_id == handle->task_id && node->task_epoch == handle->epoch &&
+            node->state != RTOS_TASK_INITIALIZING && node->state != RTOS_TASK_DELETED) {
+            *task = node;
+
+            return RTOS_OK;
+        }
+    }
+
+    return RTOS_ERR_DELETED;
+}
+
+/* 裸指针接口沿用地址散列校验，安全接口共享一份代次查询逻辑。 */
+static inline rtos_status_t task_resolve(rtos_tcb_t **task, const rtos_task_handle_t *handle)
+{
+    if (handle != NULL) {
+        return task_lookup_handle(task, handle);
+    }
+
+    return rtos_internal_task_is_live(*task) != RTOS_FALSE ? RTOS_OK : RTOS_ERR_PARAM;
+}
+
 rtos_bool_t rtos_internal_object_has_waiters(const void *obj)
 {
     for (uint32_t index = 0U; index < TASK_REGISTRY_BUCKET_COUNT; ++index) {
@@ -150,6 +205,11 @@ static void task_unregister(rtos_tcb_t *tcb)
     for (rtos_tcb_t **link = &s_task_registry[task_registry_bucket(tcb)]; *link != NULL;
          link = &(*link)->next_all) {
         if (*link == tcb) {
+#if RTOS_CONFIG_CHECK_FOR_STACK_OVERFLOW
+            if (s_audit_next == tcb) {
+                s_audit_next = tcb->next_all;
+            }
+#endif
             *link = tcb->next_all;
             tcb->next_all = NULL;
             return;
@@ -237,13 +297,27 @@ static rtos_status_t reserve_task_storage(const task_create_config_t *config)
         return status;
     }
 
+    /* 低位编号跳过零。所有代次耗尽后拒绝创建，绝不重新签发旧身份。 */
+    if (s_last_task_id == UINT32_MAX) {
+        if (s_task_epoch == UINT16_MAX) {
+            RTOS_PORT_EXIT_CRITICAL();
+
+            return RTOS_ERR_OVERFLOW;
+        }
+
+        ++s_task_epoch;
+        s_last_task_id = 0U;
+    }
+
     /* 尚未完成的任务仅登记地址范围，防止并发构造复用 TCB 或栈。 */
     (void)memset(tcb, 0, sizeof(*tcb));
     tcb->is_static = config->is_static;
     tcb->priority = config->priority;
     tcb->base_priority = config->priority;
     tcb->state = RTOS_TASK_INITIALIZING;
-    tcb->task_id = rtos_internal_alloc_task_id();
+    ++s_last_task_id;
+    tcb->task_id = s_last_task_id;
+    tcb->task_epoch = s_task_epoch;
     tcb->notify_state = NOTIFY_IDLE;
     tcb->stack_base = config->stack_buffer;
     tcb->stack_size = config->stack_size;
@@ -254,13 +328,18 @@ static rtos_status_t reserve_task_storage(const task_create_config_t *config)
     return RTOS_OK;
 }
 
-static void publish_ready_task(rtos_tcb_t *tcb, rtos_tcb_t **task_out)
+static void publish_ready_task(rtos_tcb_t *tcb, rtos_tcb_t **task_out,
+                               rtos_task_handle_t *handle_out)
 {
     RTOS_PORT_ENTER_CRITICAL();
     rtos_sched_add_ready(tcb);
     tcb->state = RTOS_TASK_READY;
     if (task_out != NULL) {
         *task_out = tcb;
+    }
+
+    if (handle_out != NULL) {
+        *handle_out = task_identity(tcb);
     }
 
     /* 发布输出后再允许删除创建者。新任务抢占运行时所有权已完成转移。 */
@@ -304,7 +383,7 @@ static rtos_status_t construct_task(const task_create_config_t *config, rtos_tcb
 
     /* 任务可运行前准备好性能字段和栈水印，构造期间不延长全局临界区。 */
     rtos_perf_on_task_created(tcb);
-    publish_ready_task(tcb, task_out);
+    publish_ready_task(tcb, task_out, config->handle_out);
     return RTOS_OK;
 }
 
@@ -378,9 +457,10 @@ static rtos_status_t create_task(task_create_config_t *config, rtos_tcb_t **task
 
 /* ============================== 公共 API ============================== */
 
-rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size,
-                                     rtos_task_func_t entry, void *arg, rtos_prio_t priority,
-                                     const char *name)
+static rtos_status_t task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf,
+                                        uint32_t stack_size, rtos_task_func_t entry, void *arg,
+                                        rtos_prio_t priority, const char *name,
+                                        rtos_task_handle_t *handle_out)
 {
     if (RTOS_PORT_IN_ISR() != RTOS_FALSE) {
         return RTOS_ERR_ISR;
@@ -408,8 +488,20 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, 
         return RTOS_ERR_PARAM;
     }
 
+    if (handle_out != NULL) {
+        const uintptr_t output = (uintptr_t)handle_out;
+
+        if (output % _Alignof(rtos_task_handle_t) != 0U ||
+            output > UINTPTR_MAX - sizeof(*handle_out) ||
+            task_spans_overlap(output, sizeof(*handle_out), (uintptr_t)tcb, sizeof(*tcb)) ||
+            task_spans_overlap(output, sizeof(*handle_out), (uintptr_t)stack_buf, stack_bytes)) {
+            return RTOS_ERR_PARAM;
+        }
+    }
+
     task_create_config_t config = {
         .tcb = tcb,
+        .handle_out = handle_out,
         .stack_buffer = stack_buf,
         .entry = entry,
         .arg = arg,
@@ -421,14 +513,34 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, 
     return create_task(&config, NULL);
 }
 
+rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size,
+                                     rtos_task_func_t entry, void *arg, rtos_prio_t priority,
+                                     const char *name)
+{
+    return task_create_static(tcb, stack_buf, stack_size, entry, arg, priority, name, NULL);
+}
+
+rtos_status_t rtos_task_handle_create_static(rtos_task_handle_t *handle_out, rtos_tcb_t *tcb,
+                                             rtos_stack_t *stack_buf, uint32_t stack_size,
+                                             rtos_task_func_t entry, void *arg,
+                                             rtos_prio_t priority, const char *name)
+{
+    if (handle_out == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    return task_create_static(tcb, stack_buf, stack_size, entry, arg, priority, name, handle_out);
+}
+
 #if RTOS_CONFIG_USE_DYNAMIC_TASKS
-rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry,
-                              void *arg, rtos_prio_t priority, const char *name)
+static rtos_status_t task_create_dynamic(rtos_tcb_t **tcb_out, uint32_t stack_size,
+                                         rtos_task_func_t entry, void *arg, rtos_prio_t priority,
+                                         const char *name, rtos_task_handle_t *handle_out)
 {
     if (RTOS_PORT_IN_ISR() != RTOS_FALSE) {
         return RTOS_ERR_ISR;
     }
-    if ((tcb_out == NULL) || (entry == NULL)) {
+    if ((tcb_out == NULL && handle_out == NULL) || entry == NULL) {
         return RTOS_ERR_NULL;
     }
     if (priority >= RTOS_CONFIG_MAX_PRIORITIES) {
@@ -447,6 +559,7 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_t
     }
 
     task_create_config_t config = {
+        .handle_out = handle_out,
         .entry = entry,
         .arg = arg,
         .name = name,
@@ -458,42 +571,46 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_t
     return create_task(&config, tcb_out);
 }
 
+rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out, uint32_t stack_size, rtos_task_func_t entry,
+                               void *arg, rtos_prio_t priority, const char *name)
+{
+    return task_create_dynamic(tcb_out, stack_size, entry, arg, priority, name, NULL);
+}
+
+rtos_status_t rtos_task_handle_create(rtos_task_handle_t *handle_out, uint32_t stack_size,
+                                      rtos_task_func_t entry, void *arg, rtos_prio_t priority,
+                                      const char *name)
+{
+    return task_create_dynamic(NULL, stack_size, entry, arg, priority, name, handle_out);
+}
+
 #endif /* RTOS_CONFIG_USE_DYNAMIC_TASKS */
 
-rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
+static rtos_status_t task_delete(rtos_tcb_t *tcb, const rtos_task_handle_t *handle)
 {
-    rtos_bool_t self_delete = RTOS_FALSE;
-
-    /* ISR 中禁止删除任务: 自删除会标记被中断任务为 DELETED 但其继续运行至
-     * 下次调度; 删除其他任务虽可行但涉及调度触发, 本实现统一禁止 ISR 调用。
-     * ISR 中如需终止任务, 应通过队列/通知委托给任务上下文执行。 */
-    if (RTOS_PORT_IN_ISR()) {
+    if (RTOS_PORT_IN_ISR() != RTOS_FALSE) {
         return RTOS_ERR_ISR;
     }
 
-    if (tcb == NULL) {
+    if (handle == NULL && tcb == NULL) {
         tcb = rtos_kernel.current_tcb;
-        self_delete = RTOS_TRUE;
-    } else if (tcb == rtos_kernel.current_tcb) {
-        /* 显式传入自身句柄与 delete(NULL) 语义等价: 任务仍运行在该栈上,
-         * 必须走 defer_free 延迟回收。否则立即 free 会释放正在使用的栈,
-         * 函数返回/PendSV 写 top_of_stack 均为 use-after-free。 */
-        self_delete = RTOS_TRUE;
-    }
-    if (tcb == NULL) {
-        return RTOS_ERR_NULL;
+        if (tcb == NULL) {
+            return RTOS_ERR_NULL;
+        }
     }
 
     RTOS_PORT_ENTER_CRITICAL();
+    const rtos_status_t status = task_resolve(&tcb, handle);
 
-    /* [bug fix RACE-3] 双重删除防护: 自删除的动态任务在 idle 回收前, TCB 挂在
-     * s_pending_free_list 上且 state=DELETED; 若持旧句柄再次 delete, 非自删路径
-     * 会立即 heap_free, 新任务复用该内存后 idle 再释放一次 → 释放正在使用的
-     * TCB/栈。同款防护顺带拒绝删除 idle(删 idle 后系统进入不可恢复脏态)。 */
-    if (!rtos_internal_task_is_live(tcb) || tcb->state == RTOS_TASK_DELETED) {
+    if (status != RTOS_OK) {
         RTOS_PORT_EXIT_CRITICAL();
-        return RTOS_ERR_PARAM;
+
+        return status;
     }
+
+    /* 显式自身句柄与 delete(NULL) 一样，当前栈只能在真正切出后释放。 */
+    const bool self_delete = tcb == rtos_kernel.current_tcb;
+
     if (tcb == rtos_kernel.idle_tcb) {
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_ERR_PARAM;
@@ -589,6 +706,60 @@ rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
 
     RTOS_PORT_EXIT_CRITICAL();
     return RTOS_OK;
+}
+
+rtos_status_t rtos_task_delete(rtos_tcb_t *tcb)
+{
+    return task_delete(tcb, NULL);
+}
+
+rtos_status_t rtos_task_handle_delete(rtos_task_handle_t handle)
+{
+    return task_delete(NULL, &handle);
+}
+
+rtos_status_t rtos_task_get_handle(const rtos_tcb_t *task, rtos_task_handle_t *handle_out)
+{
+    if (RTOS_PORT_IN_ISR() != RTOS_FALSE) {
+        return RTOS_ERR_ISR;
+    }
+
+    if (handle_out == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    RTOS_PORT_ENTER_CRITICAL();
+    if (task == NULL) {
+        task = rtos_kernel.current_tcb;
+    }
+
+    const bool is_live = task != NULL && rtos_internal_task_is_live(task) != RTOS_FALSE;
+
+    if (is_live) {
+        *handle_out = task_identity(task);
+    }
+    RTOS_PORT_EXIT_CRITICAL();
+
+    return is_live ? RTOS_OK : RTOS_ERR_PARAM;
+}
+
+rtos_status_t rtos_task_handle_get_priority(rtos_task_handle_t handle, rtos_prio_t *priority_out)
+{
+    if (priority_out == NULL) {
+        return RTOS_ERR_NULL;
+    }
+
+    RTOS_ASSERT_ISR_OK();
+    RTOS_PORT_ENTER_CRITICAL();
+    rtos_tcb_t *task = NULL;
+    const rtos_status_t status = task_lookup_handle(&task, &handle);
+
+    if (status == RTOS_OK) {
+        *priority_out = task->priority;
+    }
+    RTOS_PORT_EXIT_CRITICAL();
+
+    return status;
 }
 
 rtos_status_t rtos_task_get_id(const rtos_tcb_t *task, uint32_t *id_out)
@@ -740,29 +911,54 @@ rtos_prio_t rtos_task_get_priority(const rtos_tcb_t *tcb)
     return (tcb != NULL) ? tcb->priority : (rtos_prio_t)RTOS_CONFIG_MAX_PRIORITIES;
 }
 
-rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio)
+static rtos_status_t task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio,
+                                       const rtos_task_handle_t *handle)
 {
     RTOS_ASSERT_ISR_OK();
-    if (tcb == NULL) {
+    if (handle == NULL && tcb == NULL) {
         tcb = rtos_kernel.current_tcb;
     }
-    if ((tcb == NULL) || (prio >= RTOS_CONFIG_MAX_PRIORITIES)) {
+
+    if ((tcb == NULL && handle == NULL) || prio >= RTOS_CONFIG_MAX_PRIORITIES) {
         return RTOS_ERR_PARAM;
     }
 
     RTOS_PORT_ENTER_CRITICAL();
-    if (!rtos_internal_task_is_live(tcb) || (tcb == rtos_kernel.idle_tcb &&
-                                  prio != RTOS_CONFIG_MAX_PRIORITIES - 1U)) {
+    const rtos_status_t status = task_resolve(&tcb, handle);
+
+    if (status != RTOS_OK) {
         RTOS_PORT_EXIT_CRITICAL();
+
+        return status;
+    }
+
+    if (tcb == rtos_kernel.idle_tcb && prio != RTOS_CONFIG_MAX_PRIORITIES - 1U) {
+        RTOS_PORT_EXIT_CRITICAL();
+
         return RTOS_ERR_PARAM;
     }
+
     if (tcb->base_priority == prio) {
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_OK;
     }
+    const rtos_prio_t previous_priority = tcb->priority;
+    const rtos_prio_t previous_base = tcb->base_priority;
+
     tcb->base_priority = prio;
-    const rtos_prio_t effective_priority = rtos_internal_mutex_compute_effective_priority(tcb);
-    if (effective_priority != tcb->priority) {
+    if (previous_base > previous_priority && prio >= previous_priority) {
+        /* 新旧基础值都不会削弱现有捐赠，保留等待位置和同级 FIFO。 */
+        RTOS_PORT_EXIT_CRITICAL();
+        return RTOS_OK;
+    }
+
+    rtos_prio_t effective_priority = prio;
+
+    if (prio > previous_priority) {
+        effective_priority = rtos_internal_mutex_compute_effective_priority(tcb);
+    }
+
+    if (effective_priority != previous_priority) {
         const bool is_ready = tcb->state == RTOS_TASK_READY || tcb->state == RTOS_TASK_RUNNING;
         if (is_ready) {
             rtos_sched_remove_ready(tcb);
@@ -775,10 +971,9 @@ rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio)
         rtos_internal_requeue_wait_lists(tcb);
     }
 
-    /* [缺陷修复 BM-3] 若该任务正阻塞在某把互斥锁上, 持有者的继承提升值必须
-     * 跟着新优先级走 —— 否则持有者仍以旧优先级运行, 中优先级任务继续插队。 */
+    /* 基础值降级后，即使本地仍读到旧捐赠，也可能是环内唯一来源已经变化。 */
     if (tcb->wait_node.kind == RTOS_WAIT_MUTEX) {
-        rtos_internal_mutex_waiter_requeued(tcb);
+        rtos_internal_mutex_waiter_requeued(tcb, previous_priority);
     }
 
     /* 若提升的优先级高于当前，或当前被降低，触发切换 */
@@ -789,35 +984,51 @@ rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio)
     return RTOS_OK;
 }
 
-rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb)
+rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio)
 {
-    if (tcb == NULL) {
-        /* 自挂起: 不允许在 ISR 中调用。
-         * 原因: 自挂起需要立即触发调度切换出去, 但 ISR 末尾才挂起 PendSV,
-         *       期间 current_tcb 仍指向被标记为 SUSPENDED 的任务, 状态不一致;
-         *       且 ISR 中 rtos_sched_schedule 路径会尝试 context_switch, 与
-         *       ISR 自身的栈上下文冲突。挂起其他任务可在 ISR 中调用。 */
-        if (RTOS_PORT_IN_ISR()) {
+    return task_set_priority(tcb, prio, NULL);
+}
+
+rtos_status_t rtos_task_handle_set_priority(rtos_task_handle_t handle, rtos_prio_t priority)
+{
+    return task_set_priority(NULL, priority, &handle);
+}
+
+static rtos_status_t task_suspend(rtos_tcb_t *tcb, const rtos_task_handle_t *handle)
+{
+    if (handle == NULL && tcb == NULL) {
+        if (RTOS_PORT_IN_ISR() != RTOS_FALSE) {
             return RTOS_ERR_ISR;
         }
+
         tcb = rtos_kernel.current_tcb;
-    }
-    if (tcb == NULL) {
-        return RTOS_ERR_NULL;
+        if (tcb == NULL) {
+            return RTOS_ERR_NULL;
+        }
     }
 
+    RTOS_ASSERT_ISR_OK();
     RTOS_PORT_ENTER_CRITICAL();
-    rtos_bool_t self_suspend = (tcb == rtos_kernel.current_tcb);
-    if (!rtos_internal_task_is_live(tcb) || tcb == rtos_kernel.idle_tcb) {
+    const rtos_status_t status = task_resolve(&tcb, handle);
+
+    if (status != RTOS_OK) {
         RTOS_PORT_EXIT_CRITICAL();
+
+        return status;
+    }
+
+    if (tcb == rtos_kernel.idle_tcb) {
+        RTOS_PORT_EXIT_CRITICAL();
+
         return RTOS_ERR_PARAM;
     }
+
+    const bool self_suspend = tcb == rtos_kernel.current_tcb;
+
     if (self_suspend && (RTOS_PORT_IN_ISR() || rtos_internal_block_permitted() != RTOS_OK)) {
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_PORT_IN_ISR() ? RTOS_ERR_ISR : RTOS_ERR_SCHED;
     }
-    RTOS_ASSERT_ISR_OK();
-
     if (tcb->state == RTOS_TASK_READY || tcb->state == RTOS_TASK_RUNNING) {
         rtos_sched_remove_ready(tcb);
     } else if (tcb->state == RTOS_TASK_DELAYED) {
@@ -865,22 +1076,33 @@ rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb)
     return RTOS_OK;
 }
 
-rtos_status_t rtos_task_resume(rtos_tcb_t *tcb)
+rtos_status_t rtos_task_suspend(rtos_tcb_t *tcb)
+{
+    return task_suspend(tcb, NULL);
+}
+
+rtos_status_t rtos_task_handle_suspend(rtos_task_handle_t handle)
+{
+    return task_suspend(NULL, &handle);
+}
+
+static rtos_status_t task_resume(rtos_tcb_t *tcb, const rtos_task_handle_t *handle)
 {
     RTOS_ASSERT_ISR_OK();
-    if (tcb == NULL) {
+    if (tcb == NULL && handle == NULL) {
         return RTOS_ERR_NULL;
     }
 
-    /* [bug fix BUG-2] 状态检查必须在整个临界区内完成(原实现在临界区外检查,
-     * 通过后若被高优先级 ISR 抢占且 ISR 中也 resume 同一任务并完整执行,
-     * 本任务恢复后会再次 add_ready 一个已在环中的节点 → 环形链表前驱指针
-     * 被改写 → 同优先级其他任务从调度器中永久消失或 HardFault)。 */
+    /* 身份、挂起状态和就绪入链必须在同一个临界区，避免两个恢复者重复入链。 */
     RTOS_PORT_ENTER_CRITICAL();
-    if (!rtos_internal_task_is_live(tcb)) {
+    const rtos_status_t status = task_resolve(&tcb, handle);
+
+    if (status != RTOS_OK) {
         RTOS_PORT_EXIT_CRITICAL();
-        return RTOS_ERR_PARAM;
+
+        return status;
     }
+
     if (tcb->state == RTOS_TASK_SUSPENDED) {
         /* PendSV 提交前，current 可能已阻塞。用就绪队头重新选择。 */
         rtos_sched_unblock(tcb);
@@ -889,18 +1111,33 @@ rtos_status_t rtos_task_resume(rtos_tcb_t *tcb)
     return RTOS_OK;
 }
 
-rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type_t type)
+rtos_status_t rtos_task_resume(rtos_tcb_t *tcb)
 {
-    if (tcb == NULL) {
+    return task_resume(tcb, NULL);
+}
+
+rtos_status_t rtos_task_handle_resume(rtos_task_handle_t handle)
+{
+    return task_resume(NULL, &handle);
+}
+
+static rtos_status_t task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type_t type,
+                                 const rtos_task_handle_t *handle)
+{
+    if (tcb == NULL && handle == NULL) {
         return RTOS_ERR_NULL;
     }
-    RTOS_ASSERT_ISR_OK(); /* [guard G-3] 违约优先级中断调用时立即捕获 */
 
+    RTOS_ASSERT_ISR_OK();
     RTOS_PORT_ENTER_CRITICAL();
-    if (!rtos_internal_task_is_live(tcb)) {
+    const rtos_status_t status = task_resolve(&tcb, handle);
+
+    if (status != RTOS_OK) {
         RTOS_PORT_EXIT_CRITICAL();
-        return RTOS_ERR_PARAM;
+
+        return status;
     }
+
     switch (type) {
         case RTOS_NOTIFY_VALUE:
             tcb->notify_value = value;
@@ -932,7 +1169,19 @@ rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type
     return RTOS_OK;
 }
 
-rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value)
+rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type_t type)
+{
+    return task_notify(tcb, value, type, NULL);
+}
+
+rtos_status_t rtos_task_handle_notify(rtos_task_handle_t handle, uint32_t value,
+                                      rtos_notify_type_t type)
+{
+    return task_notify(NULL, value, type, &handle);
+}
+
+static rtos_status_t task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value,
+                                      const rtos_deadline_t *deadline)
 {
     if (RTOS_PORT_IN_ISR()) {
         return RTOS_ERR_ISR;
@@ -953,6 +1202,10 @@ rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value)
         cur->notify_state = NOTIFY_IDLE;
         RTOS_PORT_EXIT_CRITICAL();
         return RTOS_OK;
+    }
+
+    if (deadline != NULL) {
+        timeout = rtos_deadline_remaining(*deadline);
     }
 
     if (timeout == RTOS_NO_WAIT) {
@@ -1001,14 +1254,19 @@ rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value)
     return result;
 }
 
+rtos_status_t rtos_task_notify_wait(rtos_tick_t timeout, uint32_t *recv_value)
+{
+    return task_notify_wait(timeout, recv_value, NULL);
+}
+
+rtos_status_t rtos_task_notify_wait_until(rtos_deadline_t deadline, uint32_t *recv_value)
+{
+    return task_notify_wait(RTOS_WAIT_FOREVER, recv_value, &deadline);
+}
+
 /* ============================== 空闲任务 ============================== */
 
 #if RTOS_CONFIG_CHECK_FOR_STACK_OVERFLOW
-typedef struct stack_candidate {
-    rtos_tcb_t *task;
-    uint32_t task_id;
-} stack_candidate_t;
-
 static rtos_bool_t task_stack_is_corrupt(const rtos_tcb_t *task)
 {
     if (task->stack_base == NULL || task->stack_magic != RTOS_STACK_MAGIC ||
@@ -1022,79 +1280,45 @@ static rtos_bool_t task_stack_is_corrupt(const rtos_tcb_t *task)
 #endif
 }
 
-/* 候选地址在退出临界区后可能已被删除或复用。先检查登记，再读取任务编号。 */
-static bool stack_candidate_is_live(const stack_candidate_t *candidate)
+/* 每次受保护的遍历最多访问四个节点，正常任务和构造中的任务也计入预算。 */
+static rtos_tcb_t *inspect_stack_batch(void)
 {
-    return rtos_internal_task_is_live(candidate->task) != RTOS_FALSE &&
-           candidate->task->task_id == candidate->task_id;
-}
+    for (uint32_t i = 0U; i < TASK_STACK_AUDIT_BATCH && s_audit_next != NULL; ++i) {
+        rtos_tcb_t *const task = s_audit_next;
 
-static void report_stack_corruption(const stack_candidate_t *candidate)
-{
-    rtos_tcb_t *const task = candidate->task;
-
-    RTOS_PORT_ENTER_CRITICAL();
-
-    const bool is_corrupt = stack_candidate_is_live(candidate) &&
-                            task_stack_is_corrupt(task) != RTOS_FALSE;
-
-    if (is_corrupt) {
-        /* 保持借用 TCB 有效，同时允许诊断需要的硬件中断。 */
-        rtos_sched_suspend();
-    }
-    RTOS_PORT_EXIT_CRITICAL();
-
-    if (is_corrupt) {
-        rtos_stack_overflow_hook(task);
-        rtos_sched_resume();
-    }
-}
-
-/* 临界区内按桶收集。回调期间若游标已失效，留给下次巡检从桶首重新扫描。 */
-static uint32_t collect_stack_candidates(uint32_t bucket, stack_candidate_t *candidates,
-                                         bool is_continuation)
-{
-    rtos_tcb_t *task = s_task_registry[bucket];
-
-    if (is_continuation) {
-        const stack_candidate_t *const last = &candidates[TASK_STACK_AUDIT_BATCH - 1U];
-
-        if (!stack_candidate_is_live(last)) {
-            return 0U;
-        }
-
-        task = last->task->next_all;
-    }
-
-    uint32_t count = 0U;
-
-    for (; task != NULL && count < TASK_STACK_AUDIT_BATCH; task = task->next_all) {
+        s_audit_next = task->next_all;
         if (task->state != RTOS_TASK_INITIALIZING && task_stack_is_corrupt(task) != RTOS_FALSE) {
-            candidates[count].task = task;
-            candidates[count].task_id = task->task_id;
-            ++count;
+            /* 删除只允许在线程执行。先暂停调度再开放 IRQ，保持钩子的借用有效。 */
+            rtos_sched_suspend();
+
+            return task;
         }
     }
 
-    return count;
+    return NULL;
 }
 
 static void inspect_task_stacks(void)
 {
-    stack_candidate_t candidates[TASK_STACK_AUDIT_BATCH];
-
     for (uint32_t bucket = 0U; bucket < TASK_REGISTRY_BUCKET_COUNT; ++bucket) {
-        uint32_t count = 0U;
+        RTOS_PORT_ENTER_CRITICAL();
+        s_audit_next = s_task_registry[bucket];
+        for (;;) {
+            rtos_tcb_t *const fault = inspect_stack_batch();
+            const bool has_more = s_audit_next != NULL;
 
-        do {
-            RTOS_PORT_ENTER_CRITICAL();
-            count = collect_stack_candidates(bucket, candidates, count == TASK_STACK_AUDIT_BATCH);
             RTOS_PORT_EXIT_CRITICAL();
-
-            for (uint32_t index = 0U; index < count; ++index) {
-                report_stack_corruption(&candidates[index]);
+            if (fault != NULL) {
+                rtos_stack_overflow_hook(fault);
+                rtos_sched_resume();
             }
-        } while (count == TASK_STACK_AUDIT_BATCH);
+
+            if (!has_more) {
+                break;
+            }
+
+            RTOS_PORT_ENTER_CRITICAL();
+        }
     }
 }
 #endif
@@ -1120,7 +1344,11 @@ void rtos_idle_task(void *arg)
 #if RTOS_CONFIG_USE_IDLE_HOOK
         rtos_idle_hook();
 #else
+#if defined(__XTENSA__)
+        __asm volatile("waiti 0" ::: "memory");
+#else
         __asm volatile("wfi");
+#endif
 #endif
 
         /* 周期巡检并在交给诊断钩子前逐一复核仍存活的异常任务。 */

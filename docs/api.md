@@ -3,6 +3,8 @@
 <a id="catalog"></a>
 ## 按头文件查找符号
 
+端口相关条目默认以 Cortex-M 兼容端口为例。ESP 构建请按[芯片和 ABI](../BitRTOS/Port/README.md#esp)选择实际实现，使用独立中断栈和 [ESP 中断回调](#api-rtos_esp_irq_handler)。SVC、PendSV、SysTick 寄存器、NVIC 优先级、BASEPRI 和 PRIMASK 约定仅适用于 Cortex-M。ESP 上所有允许在 ISR 中调用的接口都要求来自端口分派器，禁止开放中断嵌套。
+
 [开发指南](README.md#overview) · [内核与端口契约](#contracts-kernel) · [IPC 与内存契约](#contracts-ipc-memory) · [服务与 USB 契约](#contracts-services-usb) · [API 索引 JSON](api_index.json)
 
 已知函数名时，可用浏览器搜索完整名称，点击索引中的符号直接查看参数、调用上下文、阻塞条件、返回值和对象寿命。配置会影响同名符号的实现，请同时核对相应头文件中生效的分支。
@@ -16,7 +18,7 @@
 | 接入 USB | [设备与回调](#usb-设备适配与回调索引) · [OSAL](#cherryusb-osal-桥接索引) · [MSC](#msc-介质回调索引) · [DWC2](#dwc2-端口参数回调索引) |
 | 查配置宏 | [内核](#内核配置函数式宏索引) · [USB](#usb-配置函数式宏索引) |
 
-从仓库根目录运行 `python -B tools/bitrtos.py lookup rtos_timer_delete --json` 可取得本页对应契约、声明、实现与示例位置。索引中的 `requires` 描述可用性，`contract` 收录可供工具检查的部分约束。字段缺失时仍须阅读原文。详见[契约检查与诊断](README.md#contract-checks)。
+从仓库根目录运行 `python -B tools/bitrtos.py lookup rtos_timer_delete --json` 可取得本页对应契约、声明、实现与示例位置。索引中的 `requires` 描述可用性，`effective_when` 指出提供实际功能的配置条件。`contract` 收录调用上下文、单位、阻塞、寿命和返回值等适用约束。`storage` 将容量公式绑定到参数名，`bounds` 对应可核对的常量范围。工具返回的 `parameter_limits` 按已知配置展开约束。字段缺失时仍须阅读原文。详见[契约检查与诊断](README.md#contract-checks)和[容量及固件预算](README.md#resource-checks)。
 
 符号右侧的分类标明调用角色。
 
@@ -51,6 +53,15 @@
 | [`rtos_task_get_id`](#api-rtos_task_get_id) | `application` |
 | [`rtos_task_check_exit`](#api-rtos_task_check_exit) | `application` |
 | [`rtos_task_create_static`](#api-rtos_task_create_static) | `application` |
+| [`rtos_task_handle_create`](#api-rtos_task_handle_create) | `application` |
+| [`rtos_task_handle_create_static`](#api-rtos_task_handle_create_static) | `application` |
+| [`rtos_task_get_handle`](#api-rtos_task_get_handle) | `application` |
+| [`rtos_task_handle_get_priority`](#api-rtos_task_handle_get_priority) | `application` |
+| [`rtos_task_handle_set_priority`](#api-rtos_task_handle_set_priority) | `application` |
+| [`rtos_task_handle_suspend`](#api-rtos_task_handle_suspend) | `application` |
+| [`rtos_task_handle_resume`](#api-rtos_task_handle_resume) | `application` |
+| [`rtos_task_handle_notify`](#api-rtos_task_handle_notify) | `application` |
+| [`rtos_task_handle_delete`](#api-rtos_task_handle_delete) | `application` |
 | [`rtos_task_delay`](#api-rtos_task_delay) | `application` |
 | [`rtos_task_delay_until`](#api-rtos_task_delay_until) | `application` |
 | [`rtos_task_delete`](#api-rtos_task_delete) | `application` |
@@ -59,6 +70,7 @@
 | [`rtos_task_get_priority`](#api-rtos_task_get_priority) | `application` |
 | [`rtos_task_notify`](#api-rtos_task_notify) | `application` |
 | [`rtos_task_notify_wait`](#api-rtos_task_notify_wait) | `application` |
+| [`rtos_task_notify_wait_until`](#api-rtos_task_notify_wait_until) | `application` |
 | [`rtos_task_resume`](#api-rtos_task_resume) | `application` |
 | [`rtos_task_set_priority`](#api-rtos_task_set_priority) | `application` |
 | [`rtos_task_suspend`](#api-rtos_task_suspend) | `application` |
@@ -76,6 +88,9 @@
 | [`rtos_sched_context_switch`](#api-rtos_sched_context_switch) | `internal_export` |
 | [`rtos_sched_get_state`](#api-rtos_sched_get_state) | `application` |
 | [`rtos_sched_get_tick_count`](#api-rtos_sched_get_tick_count) | `application` |
+| [`rtos_deadline_after`](#api-rtos_deadline_after) | `application` |
+| [`rtos_deadline_at`](#api-rtos_deadline_at) | `application` |
+| [`rtos_deadline_remaining`](#api-rtos_deadline_remaining) | `application` |
 | [`rtos_sched_init`](#api-rtos_sched_init) | `internal_export` |
 | [`rtos_sched_remove_delayed`](#api-rtos_sched_remove_delayed) | `internal_export` |
 | [`rtos_sched_remove_ready`](#api-rtos_sched_remove_ready) | `internal_export` |
@@ -100,6 +115,7 @@
 | [`RTOS_PORT_EXIT_LOCAL_CRITICAL`](#api-RTOS_PORT_EXIT_LOCAL_CRITICAL) | `port_internal` |
 | [`RTOS_PORT_IN_ISR`](#api-RTOS_PORT_IN_ISR) | `macro` |
 | [`SystemCoreClock`](#api-SystemCoreClock) | `variable` |
+| [`rtos_esp_irq_handler`](#api-rtos_esp_irq_handler) | `weak_hook` |
 | [`rtos_port_context_switch`](#api-rtos_port_context_switch) | `port_internal` |
 | [`rtos_port_crit_nest`](#api-rtos_port_crit_nest) | `variable` |
 | [`rtos_port_critical_nesting_error`](#api-rtos_port_critical_nesting_error) | `internal_export` |
@@ -133,6 +149,7 @@
 | [`rtos_sem_give`](#api-rtos_sem_give) | `public` |
 | [`rtos_sem_init`](#api-rtos_sem_init) | `public` |
 | [`rtos_sem_take`](#api-rtos_sem_take) | `public` |
+| [`rtos_sem_take_until`](#api-rtos_sem_take_until) | `public` |
 
 ### 互斥量索引
 
@@ -144,6 +161,7 @@
 | [`rtos_mutex_give`](#api-rtos_mutex_give) | `public` |
 | [`rtos_mutex_init`](#api-rtos_mutex_init) | `public` |
 | [`rtos_mutex_take`](#api-rtos_mutex_take) | `public` |
+| [`rtos_mutex_take_until`](#api-rtos_mutex_take_until) | `public` |
 
 ### 消息队列索引
 
@@ -157,6 +175,8 @@
 | [`rtos_queue_init`](#api-rtos_queue_init) | `public` |
 | [`rtos_queue_recv`](#api-rtos_queue_recv) | `public` |
 | [`rtos_queue_send`](#api-rtos_queue_send) | `public` |
+| [`rtos_queue_send_until`](#api-rtos_queue_send_until) | `public` |
+| [`rtos_queue_recv_until`](#api-rtos_queue_recv_until) | `public` |
 
 ### 事件组索引
 
@@ -170,6 +190,7 @@
 | [`rtos_event_init`](#api-rtos_event_init) | `public` |
 | [`rtos_event_set`](#api-rtos_event_set) | `public` |
 | [`rtos_event_wait`](#api-rtos_event_wait) | `public` |
+| [`rtos_event_wait_until`](#api-rtos_event_wait_until) | `public` |
 
 ### 通用堆索引
 
@@ -224,6 +245,21 @@
 | [`rtos_watchdog_progress`](#api-rtos_watchdog_progress) | `application` |
 | [`rtos_watchdog_check`](#api-rtos_watchdog_check) | `application` |
 
+### 临界区与业务延迟诊断索引
+
+诊断使用 [rtos_diag.h](../BitRTOS/Core/Inc/rtos_diag.h) 和 [rtos_diag.c](../BitRTOS/Services/rtos_diag.c)，屏蔽包装函数由 [rtos_port.h](../BitRTOS/Core/Inc/rtos_port.h) 声明。默认关闭。用法见[分段诊断](README.md#diagnostic-window)。
+
+| 符号 | 分类 |
+|---|---|
+| [`rtos_diag_start`](#api-rtos_diag_start) | `application` |
+| [`rtos_diag_stop`](#api-rtos_diag_stop) | `application` |
+| [`rtos_diag_mark`](#api-rtos_diag_mark) | `application` |
+| [`rtos_diag_snapshot`](#api-rtos_diag_snapshot) | `application` |
+| [`rtos_diag_read`](#api-rtos_diag_read) | `application` |
+| [`rtos_diag_counter`](#api-rtos_diag_counter) | `bsp` |
+| [`rtos_diag_lock`](#api-rtos_diag_lock) | `port_internal` |
+| [`rtos_diag_unlock`](#api-rtos_diag_unlock) | `port_internal` |
+
 ### 性能与资源观测索引
 
 头文件 [rtos_perf.h](../BitRTOS/Core/Inc/rtos_perf.h)。
@@ -248,6 +284,7 @@
 | [`rtos_perf_on_task_deleted`](#api-rtos_perf_on_task_deleted) | `internal-kernel-hook` |
 | [`rtos_perf_register_pool`](#api-rtos_perf_register_pool) | `internal-observer` |
 | [`rtos_perf_reset`](#api-rtos_perf_reset) | `application` |
+| [`rtos_perf_scan_stack`](#api-rtos_perf_scan_stack) | `application` |
 | [`rtos_perf_task_at`](#api-rtos_perf_task_at) | `internal-observer` |
 | [`rtos_perf_task_registry_count`](#api-rtos_perf_task_registry_count) | `internal-observer` |
 
@@ -457,10 +494,10 @@ rtos_status_t rtos_task_create(rtos_tcb_t **tcb_out,
     const char *name);
 ```
 
-- 参数：tcb_out 为非 NULL 可写输出。stack_size 以 32 位栈字计，默认至少 96，开启 MPU 栈保护时至少 112。entry 是非 NULL 入口。arg 可空，按借用处理。priority 为 0 到 MAX_PRIORITIES-1。name 可空，否则须为调用期间稳定的 NUL 结尾字符串。
+- 参数：tcb_out 为非 NULL 可写输出。stack_size 以 32 位栈字计，Cortex-M 至少 96，开启 MPU 栈保护时至少 112，ESP RV32 至少 128，Xtensa 至少 256。entry 是非 NULL 入口。arg 可空，按借用处理。priority 为 0 到 MAX_PRIORITIES-1。name 可空，否则须为调用期间稳定的 NUL 结尾字符串。
 - 上下文：Thread，启动前或运行中；ISR明确拒绝。
 - 行为/阻塞：从堆分别分配 TCB 和栈，构造并登记为 READY。每次分配失败时，尝试回收已切出的动态自删任务；有回收才重试该次分配一次。回收以进入时的待回收数量为本轮上限，每次只摘一个任务，并在同一临界区释放其栈和 TCB；项间不额外持有保护，无外层屏蔽且调度运行时可被抢占。抢占配置下，更高优先级任务可能在 API 返回前运行。该调用不登记等待。
-- 返回/失败：ISR、NULL、PARAM（优先级非法、栈低于配置对应下限或超过配置堆扣除TCB裸大小后的上界）、NO_MEM（实际堆分配失败）、ALREADY（地址已保留）、BUSY（同一任务重入创建）、OK。分配失败时回收本次已分配空间，保留原tcb_out。
+- 返回/失败：ISR、NULL、PARAM（优先级非法、栈低于配置对应下限或超过配置堆扣除TCB裸大小后的上界）、NO_MEM（实际堆分配失败）、ALREADY（地址已保留）、BUSY（同一任务重入创建）、OK。分配失败时回收本次已分配空间，保留原tcb_out。 本次启动的身份空间耗尽时返回 `RTOS_ERR_OVERFLOW`，不会复用旧身份。
 - 从第一笔分配前起，创建者可被抢占或挂起。内核拒绝在创建者完成发布或回滚之前删除它。若创建者被挂起，管理任务必须恢复它，才能完成构造。
 - 寿命/所有权：成功后TCB/栈归任务生命周期；arg内容不复制，name截断复制；删除后不得使用句柄。
 - 边界：分配失败后的回收耗时随待回收批次增长；预检最大块只反映查询时刻。该入口仅在 `RTOS_CONFIG_USE_DYNAMIC_TASKS=1` 时声明，依赖通用堆。`MAX_TASKS` 不限制可创建任务数。
@@ -480,13 +517,124 @@ rtos_status_t rtos_task_create_static(rtos_tcb_t *tcb,
     const char *name);
 ```
 
-- 参数：tcb 为自然对齐控制块。stack_buf 为调用方栈。stack_size 以栈字计，默认至少 96，开启 MPU 栈保护时至少 112，上限为 0x7fffffff/sizeof(rtos_stack_t)。entry 非 NULL，arg 可空，priority 合法，name 可空否则须为有效字符串。
+- 参数：tcb 为自然对齐控制块。stack_buf 为调用方栈。stack_size 以栈字计，Cortex-M 至少 96，开启 MPU 栈保护时至少 112，ESP RV32 至少 128，Xtensa 至少 256，上限为 0x7fffffff/sizeof(rtos_stack_t)。entry 非 NULL，arg 可空，priority 合法，name 可空否则须为有效字符串。
 - 上下文：仅Thread。
 - 行为/阻塞：在同一临界区保留TCB与栈范围，初始化后加入READY；无heap分配，抢占模式下可能立即调度。
-- 返回/失败：ISR、NULL、PARAM(自然对齐、栈长、优先级、地址范围越界或与自身／另一存活任务重叠)、ALREADY(同一TCB构造中或存活)、BUSY(同一任务重入创建)、OK。参数或登记检查失败时保留原存储。
+- 返回/失败：ISR、NULL、PARAM(自然对齐、栈长、优先级、地址范围越界或与自身／另一存活任务重叠)、ALREADY(同一TCB构造中或存活)、BUSY(同一任务重入创建)、OK。参数或登记检查失败时保留原存储。 本次启动的身份空间耗尽时返回 `RTOS_ERR_OVERFLOW`，不会复用旧身份。
 - 内核从预留存储之前到发布或失败清理完成为止保护创建者。其他任务仍可抢占创建者，但此时调用 `rtos_task_delete` 删除创建者会返回 `RTOS_ERR_BUSY`。
 - 寿命/所有权：调用方保证完整TCB/栈真实容量、互不重叠、栈8字节对齐；存储保持到任务实际切出和所有内核引用结束。
 - 边界：实现仅检查stack_buf对齐到_Alignof(rtos_stack_t)，不能声称4字节对齐一定被拒绝；port会向下8字节对齐栈顶。
+
+**安全任务句柄的共用约定**
+
+`rtos_task_handle_t` 在本次系统启动内按值传递。操作时核对桶号、任务编号和代次，不从应用保存的地址推断任务身份。零编号或桶越界返回 `RTOS_ERR_PARAM`，格式合法但无匹配的已发布任务返回 `RTOS_ERR_DELETED`。句柄不能延长任务、消息或外设对象的寿命。发布和替换句柄时要保护整个值，不能假设多字复制原子。
+
+<a id="api-rtos_task_handle_create"></a>
+#### `rtos_task_handle_create`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_create(rtos_task_handle_t *handle_out, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);
+```
+
+要求 `RTOS_CONFIG_USE_DYNAMIC_TASKS=1` 且已启用堆。仅限线程，初始化后可在启动前调用。可写输出 `handle_out` 不能为空，`stack_size` 以栈字计，`entry` 必须有效，`arg` 是借用的参数，`priority` 在配置范围内，`name` 可为空或传入可复制字符串。
+
+动态分配、构造和失败清理同 [rtos_task_create](#api-rtos_task_create)。只有成功时发布身份值。即使子任务立即自删，调用方也无需读取已释放的 TCB。余额不足返回 `RTOS_ERR_NO_MEM`，身份耗尽返回 `RTOS_ERR_OVERFLOW`。
+
+<a id="api-rtos_task_handle_create_static"></a>
+#### `rtos_task_handle_create_static`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_create_static(rtos_task_handle_t *handle_out, rtos_tcb_t *tcb, rtos_stack_t *stack_buf, uint32_t stack_size, rtos_task_func_t entry, void *arg, rtos_prio_t priority, const char *name);
+```
+
+仅限线程。初始化后提供独立可写的 `handle_out`、静态 `tcb`、对齐的 `stack_buf`，以及以栈字计的 `stack_size`。有效入口 `entry`、借用参数 `arg`、初始优先级 `priority` 和可选名称 `name` 遵循 [rtos_task_create_static](#api-rtos_task_create_static) 的约束。
+
+在同一临界区发布 READY 和句柄。输出与本任务 TCB 或栈重叠返回 `RTOS_ERR_PARAM`，空输出返回 `RTOS_ERR_NULL`，身份耗尽返回 `RTOS_ERR_OVERFLOW`。失败保持输出。静态栈的回收仍需确认实际切出。
+
+<a id="api-rtos_task_get_handle"></a>
+#### `rtos_task_get_handle`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_get_handle(const rtos_tcb_t *task, rtos_task_handle_t *handle_out);
+```
+
+线程传入已受寿命保护的任务地址 `task`，或用 NULL 选择当前任务。`handle_out` 是独立的可写输出。只在发布状态下签发身份。不阻塞，无当前任务、目标未登记或处于构造期返回 `RTOS_ERR_PARAM`，空输出返回 `RTOS_ERR_NULL`，ISR 返回 `RTOS_ERR_ISR`。失败不写输出。
+
+只在可信交接点转换一次。如果旧地址已经复用，此接口取得的是当前登记的身份。不能靠重新转换失效地址恢复旧任务。
+
+<a id="api-rtos_task_handle_get_priority"></a>
+#### `rtos_task_handle_get_priority`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_get_priority(rtos_task_handle_t handle, rtos_prio_t *priority_out);
+```
+
+线程或合规 ISR 查询 `handle` 对应的当前有效优先级，包含继承提升。只在 `RTOS_OK` 时写入可写输出 `priority_out`，空输出返回 `RTOS_ERR_NULL`。身份失效返回 `RTOS_ERR_DELETED`，格式无效返回 `RTOS_ERR_PARAM`。快照不延长任务寿命。
+
+<a id="api-rtos_task_handle_set_priority"></a>
+#### `rtos_task_handle_set_priority`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_set_priority(rtos_task_handle_t handle, rtos_prio_t priority);
+```
+
+线程或合规 ISR 为 `handle` 指定新基础优先级 `priority`。无效范围或改变 Idle 固定优先级返回 `RTOS_ERR_PARAM`。过期身份返回 `RTOS_ERR_DELETED`。成功时按[调级规则](#api-rtos_task_set_priority)处理继承与重排，可能请求调度。
+
+<a id="api-rtos_task_handle_suspend"></a>
+#### `rtos_task_handle_suspend`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_suspend(rtos_task_handle_t handle);
+```
+
+线程可挂起 `handle` 对应的任务，合规 ISR 只可挂起其他任务。中断中指向当前任务返回 `RTOS_ERR_ISR`，不能切出时自挂起返回 `RTOS_ERR_SCHED`。Idle 不可挂起。旧身份返回 `RTOS_ERR_DELETED`。已登记的对象等待会被取消，持有的锁仍归该任务，详见[挂起契约](#api-rtos_task_suspend)。
+
+<a id="api-rtos_task_handle_resume"></a>
+#### `rtos_task_handle_resume`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_resume(rtos_task_handle_t handle);
+```
+
+线程或合规 ISR 恢复 `handle` 对应的挂起任务。同一临界区核对身份、状态及就绪入链。活任务未挂起也返回 `RTOS_OK`，过期身份返回 `RTOS_ERR_DELETED`，格式无效返回 `RTOS_ERR_PARAM`。恢复不会恢复已被挂起打断的等待。
+
+<a id="api-rtos_task_handle_notify"></a>
+#### `rtos_task_handle_notify`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_notify(rtos_task_handle_t handle, uint32_t value, rtos_notify_type_t type);
+```
+
+线程或合规 ISR 将 `value` 发送给 `handle` 对应的任务。`type` 选 VALUE 覆盖、BIT 按位或、INCREMENT 加一。递增模式忽略提供的值，32 位计数可回绕。非法模式或格式返回 `RTOS_ERR_PARAM`，旧身份返回 `RTOS_ERR_DELETED`。成功只表示已提交通知。可能唤醒等待者并请求调度，重复发布可能合并。
+
+<a id="api-rtos_task_handle_delete"></a>
+#### `rtos_task_handle_delete`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_handle_delete(rtos_task_handle_t handle);
+```
+
+仅线程可删除 `handle` 对应的任务。过期身份返回 `RTOS_ERR_DELETED`，Idle 或无效格式返回 `RTOS_ERR_PARAM`，目标处于创建保护期返回 `RTOS_ERR_BUSY`。ISR 返回 `RTOS_ERR_ISR`。显式指向自身时要求可切出，否则返回 `RTOS_ERR_SCHED`。
+
+成功自删不再返回。注销后身份立即失效。动态任务清理、锁移交与静态存储寿命见 [rtos_task_delete](#api-rtos_task_delete)。句柄失效不能证明栈已经切出。
 
 <a id="api-rtos_task_delete"></a>
 #### `rtos_task_delete`
@@ -517,7 +665,7 @@ rtos_status_t rtos_task_get_id(const rtos_tcb_t *task, uint32_t *id_out);
 - 上下文限 Thread。启动阶段或任务运行中均可查询，不阻塞。
 - 行为是在临界区内检查登记并复制编号。构造中或已注销的地址返回 `RTOS_ERR_PARAM`，空指针返回 `RTOS_ERR_NULL`，ISR 返回 `RTOS_ERR_ISR`。只有 `RTOS_OK` 写回输出。
 - 任务在查询期间须保持有效，返回编号不延长任务寿命。若需要确认静态任务退出，应在允许目标退出前记录编号。
-- 编号按 32 位无符号计数回绕。不要跨复位或跨一整圈编号分配依赖其唯一性。
+- 低 32 位编号在 `UINT32_MAX` 后从 1 开始。不能跨复位或跨编号回绕依赖其唯一性。要把身份交给异步生产者，请使用 [安全任务句柄](#api-rtos_task_get_handle)。
 
 <a id="api-rtos_task_check_exit"></a>
 #### `rtos_task_check_exit`
@@ -626,7 +774,7 @@ rtos_status_t rtos_task_set_priority(rtos_tcb_t *tcb, rtos_prio_t prio);
 
 - 参数：tcb：存活任务，NULL=current；prio：0..MAX_PRIORITIES-1。
 - 上下文：Thread或合法syscall ISR；默认F446逻辑优先级5..15。RTOS_ASSERT_ISR_OK仅在断言开启时检查优先级，关闭断言不放宽契约。
-- 行为/阻塞：基础优先级不变时直接成功。基础优先级改变后重算继承，有效优先级改变时才重挂就绪环或等待链。若目标等待互斥锁，更新相关继承关系。可能请求切换，无等待登记。
+- 不阻塞。相同基础值直接成功。若旧基础等级受更强捐赠覆盖且新基础等级也未超过当前有效等级，只改基础值。可能影响继承时，沿受影响的锁依赖路径传播，必要时处理环内撤销。有效等级变化时才重挂相应节点，可能请求调度。
 - 返回/失败：PARAM：无目标/非法prio/未登记/idle改非最低优先级；成功OK。
 - 寿命/所有权：不转移TCB或栈所有权；地址复用不撤销旧裸句柄。
 - 边界：有效priority可能因mutex继承保持高于所设基础prio。
@@ -679,6 +827,17 @@ rtos_status_t rtos_task_notify(rtos_tcb_t *tcb, uint32_t value, rtos_notify_type
 - 寿命/所有权：值写在TCB，不能把value中的指针视为自动受管存储。
 - 边界：通知可覆盖/合并，不是逐条消息FIFO；普通delay或其他IPC等待不会因通知直接提前结束。
 
+<a id="api-rtos_task_notify_wait_until"></a>
+#### `rtos_task_notify_wait_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_task.h) · [实现](../BitRTOS/Core/Src/rtos_task.c)
+
+```c
+rtos_status_t rtos_task_notify_wait_until(rtos_deadline_t deadline, uint32_t *recv_value);
+```
+
+仅限有当前任务的线程。先消费已有通知，否则按 `deadline` 剩余预算等待。`recv_value` 可为空。只有 `RTOS_OK` 时可消费输出，实际阻塞后的失败路径也可能写入当时的值。超时后到达的新通知保留到下一次等待。返回值还包括 `RTOS_ERR_TIMEOUT`、`RTOS_ERR_DELETED`、`RTOS_ERR_SCHED` 和 `RTOS_ERR_ISR`。
+
 <a id="api-rtos_task_notify_wait"></a>
 #### `rtos_task_notify_wait`
 
@@ -722,7 +881,7 @@ void rtos_idle_task(void *arg);
 
 - 参数：arg：忽略，内核传NULL。
 - 上下文：只供内核静态idle入口，应用禁止直接调用/创建副本。
-- 行为/阻塞：循环处理自删延期回收、idle计数、WFI/idle_hook和每256轮栈巡检。回收逐项在同一临界区摘链并归还两块存储，项间退出该保护。栈巡检按桶每批收集至多 4 个候选地址和编号，在回调前复核登记、编号及栈状态。满批后从末项继续扫描，如末项已失效则留待下一轮从桶首再查。候选数组大小不依赖性能登记容量。
+- 行为/阻塞：循环处理自删延期回收、idle计数、WFI/idle_hook和每256轮栈巡检。回收逐项在同一临界区摘链并归还两块存储，项间退出该保护。栈巡检按桶进行，每个临界区最多访问 4 个节点，异常时提前结束该批。注销待检节点时推进游标，批次间在桶首插入的任务可能下一轮才受检。
 - 返回/失败：正常不返回，栈钩子默认停机。
 - 寿命/所有权：idleTCB/栈归内核静态存储。
 - 边界：巡检不是每次切换；PERF关闭时只扫ready/delay，不能完整覆盖永久BLOCKED/SUSPENDED。
@@ -736,12 +895,12 @@ void rtos_idle_task(void *arg);
 void rtos_stack_overflow_hook(rtos_tcb_t *tcb);
 ```
 
-- 参数：tcb：本次回调前复核仍登记且栈仍异常的借用 TCB 指针。
+- 参数为本次发现栈异常的已发布任务。TCB 仅在回调期间借用。
 - 上下文：Idle/Thread，在临界区外且调度暂停时调用；不是故障任务或异常上下文。硬件 IRQ 保持开放，RTOS tick 与到期处理暂停且不补偿墙钟时间。
-- 行为/阻塞：先在同一临界区复核任务登记与当前栈状态，再暂停调度，随后退出临界区调用钩子。默认弱定义无限循环；覆盖仅做短小非阻塞记录或受控复位，不得等待其他任务、RTOS tick 或依赖任务消费的日志。
+- 行为/阻塞：遍历活任务登记表时，一旦发现栈异常立即在原临界区内暂停调度，随后退出临界区调用钩子。默认弱定义无限循环；覆盖仅做短小非阻塞记录或受控复位，不得等待其他任务、RTOS tick 或依赖任务消费的日志。
 - 返回/失败：void，默认不返回；覆盖返回后由内核恢复调度，可能立即运行已被 IRQ 唤醒的任务。
 - 寿命/所有权：借用仅限本次调用，不能删除/释放传入 TCB 及其栈或长期保留指针。不得自行调用调度启动、暂停或恢复接口。合法 ISR 仍可改变任务字段，因此借用不等于一致快照；现场也可能已损坏。
-- 边界：每个候选均重新验证，已删除、构造中或同址重建且健康的任务会被跳过。方法1检查TCB.stack_magic和保存SP是否低于栈底，方法2还检查实际栈首字；保存SP并非实时PSP。此机制要求 TCB 和栈地址仍可读，不提供任意损坏地址探测或全面越界隔离。IRQ 开放不放宽各 API 的非阻塞与上下文限制。
+- 边界：巡检跳过构造中的任务。删除时修正巡检游标，避免沿旧地址续扫。方法1检查TCB.stack_magic和保存SP是否低于栈底，方法2还检查实际栈首字；保存SP并非实时PSP。此机制要求 TCB 和栈地址仍可读，不提供任意损坏地址探测或全面越界隔离。IRQ 开放不放宽各 API 的非阻塞与上下文限制。
 
 <a id="api-rtos_task_delete_hook"></a>
 #### `rtos_task_delete_hook`
@@ -972,6 +1131,49 @@ rtos_tick_t rtos_sched_get_tick_count(void);
 - 寿命/所有权：值副本，不保证与其他字段同一快照。
 - 边界：不是独立墙钟；回绕不是系统固定寿命。
 
+**六个等待入口共用的截止时间**
+
+`rtos_deadline_t` 约束的是阻塞时间。六个接受它的等待入口均限线程。已有资源可以立即取得，只有需要登记时才在临界区内重算剩余量。调度暂停、外层临界区等阻止实际阻塞时，状态型接口返回 `RTOS_ERR_SCHED`，事件返回零。禁止将剩余时间当成完成时间保证。与传入周期基准的 `rtos_task_delay_until` 和接受绝对 Tick 的 `rtos_timer_start_at` 区分使用。
+
+<a id="api-rtos_deadline_after"></a>
+#### `rtos_deadline_after`
+
+[声明](../BitRTOS/Core/Inc/rtos_sched.h) · [实现](../BitRTOS/Core/Inc/rtos_sched.h)
+
+```c
+static inline rtos_deadline_t rtos_deadline_after(rtos_tick_t timeout)
+```
+
+把相对时长 `timeout` 变为可复制的等待预算。单位为内核 Tick，范围 0 到 `INT32_MAX`。零表示只尝试，`RTOS_WAIT_FOREVER` 明确表示永久等待。其他越界时长按零预算处理，调用者应事先验证输入。此规则与旧相对等待接口的越界行为不同。
+
+在初始化后可由线程或合规 ISR 构造，不阻塞。按值返回 `rtos_deadline_t`，不登记定时器，也不申请存储。对同一次业务只构造一次，所有阶段传递同一值。
+
+<a id="api-rtos_deadline_at"></a>
+#### `rtos_deadline_at`
+
+[声明](../BitRTOS/Core/Inc/rtos_sched.h) · [实现](../BitRTOS/Core/Inc/rtos_sched.h)
+
+```c
+static inline rtos_deadline_t rtos_deadline_at(rtos_tick_t tick)
+```
+
+把绝对时刻 `tick` 转换为 `rtos_deadline_t`。初始化后可由线程或合规 ISR 调用。采样一次当前 Tick。前向距离在 1 到 `INT32_MAX` 时建立有限预算，其余情况按已到期处理。传入的时刻必须在可区分的半圈内，远过去和远未来无法只凭 32 位判别。
+
+`0` 和 `UINT32_MAX` 都表示普通时刻。需要永久等待时用 `rtos_deadline_after(RTOS_WAIT_FOREVER)`。
+
+<a id="api-rtos_deadline_remaining"></a>
+#### `rtos_deadline_remaining`
+
+[声明](../BitRTOS/Core/Inc/rtos_sched.h) · [实现](../BitRTOS/Core/Inc/rtos_sched.h)
+
+```c
+static inline rtos_tick_t rtos_deadline_remaining(rtos_deadline_t deadline)
+```
+
+读取 `deadline` 的剩余 Tick，初始化后可在线程或合规 ISR 调用，不修改传入值。有限预算用无符号差值扣除从构造开始已经过去的 Tick，到期返回零，永久等待返回 `RTOS_WAIT_FOREVER`。在起点后满 2³² Tick 前丢弃有限预算。调度器停走时该时间基准也会停走。
+
+结果是查询瞬间的快照。直接将 `deadline` 传给相应的 `*_until` 可以让内核在登记等待时再算一次，避免快照到阻塞之间的抢占延长等待。
+
 <a id="api-rtos_sched_get_state"></a>
 #### `rtos_sched_get_state`
 
@@ -1032,7 +1234,7 @@ static inline void rtos_port_enter_critical(void);
 
 - 参数：无参数。
 - 上下文：Thread或合法syscall IRQ；NMI/HardFault及违约高IRQ禁止。
-- 行为/阻塞：短PRIMASK事务保护计数；BASEPRI模式用MAX加强并最外层保存原BASEPRI，另一模式保存原PRIMASK；加深后恢复相应状态。
+- 行为/阻塞：Cortex-M 用短 PRIMASK 事务保护计数，保存 BASEPRI 或 PRIMASK。ESP 在本核屏蔽中断并保存最外层的 MIE 反值或 INTLEVEL。
 - 返回/失败：void；溢出时恢复进入状态、不加深并报错；关断言不使误用有效。
 - 寿命/所有权：必须配对exit，期间不得实际阻塞或等待被屏蔽IRQ；不转移资源。
 - 边界：BASEPRI主体仍可被高IRQ抢占；saved_mask/深度是全局，不是每任务独立屏蔽状态。
@@ -1048,8 +1250,8 @@ static inline void rtos_port_exit_critical(void);
 
 - 参数：无参数；已成功enter且按执行流配对。
 - 上下文：与enter相同；不能替其他执行者退出。
-- 行为/阻塞：短PRIMASK事务减深度，归零恢复最外层原屏蔽；尾ISB使待处理异常先于后续指令被识别。
-- 返回/失败：void；0深度不下溢，保留进入PRIMASK并报错；最外层退出可立即切换。
+- 行为/阻塞：深度归零后恢复最外层屏蔽。Cortex-M 用 ISB 同步异常，ESP 退出到可中断的线程时先处理切换请求。
+- 返回/失败：void；0 深度不下溢，保留原屏蔽并报错；最外层退出可立即切换。
 - 寿命/所有权：共享状态必须在exit前发布，退出后不得读可能已销毁对象来形成返回结果。
 - 边界：恢复原值，不是一律BASEPRI=0；值0也不说明其他屏蔽条件消失。
 
@@ -1062,7 +1264,7 @@ static inline uint32_t rtos_port_enter_local_critical(void);
 
 - 内部同步叶子操作使用。调用上下文为任务或允许调用内核的 IRQ。
 - BASEPRI 配置用 `BASEPRI_MAX` 保留调用方更严格的屏蔽，短 PRIMASK 事务只覆盖
-  寄存器写入。PRIMASK 配置保存旧 PRIMASK 并屏蔽可配置异常。
+  寄存器写入。PRIMASK 配置保存旧 PRIMASK 并屏蔽可配置异常。ESP 保存本次进入时的 MIE 反值或 INTLEVEL 并屏蔽本核中断。
 - 返回值保存本次调用进入前的屏蔽状态。保护区内只做同步操作，禁止阻塞、
   调度或执行回调。全局临界区深度与保存槽保持原值。
 - 由同一执行流持有返回值并按反序交给对应出口。
@@ -1074,7 +1276,7 @@ static inline uint32_t rtos_port_enter_local_critical(void);
 static inline void rtos_port_exit_local_critical(uint32_t mask);
 ```
 
-- `mask` 由同一次局部进入返回。出口恢复该值并执行 ISB。
+- `mask` 由同一次局部进入返回。出口按端口恢复该值，Cortex-M 还执行 ISB。
 - 调用前发布受保护数据。外层屏蔽或嵌套仍由对应的进入和退出原语负责。
 
 <a id="api-rtos_port_in_isr"></a>
@@ -1087,11 +1289,11 @@ static inline rtos_bool_t rtos_port_in_isr(void);
 ```
 
 - 参数：无参数。
-- 上下文：任意上下文只读IPSR。
+- 上下文：Cortex-M 读取 IPSR，ESP 读取当前核的 IRQ 分派状态。
 - 行为/阻塞：无状态修改、临界区或阻塞。
-- 返回/失败：IPSR非0为TRUE，否则FALSE。
+- 返回/失败：Cortex-M 在 IPSR 非零时为 TRUE。ESP 在中断分派器内为 TRUE，线程同步陷入不计作 IRQ。
 - 寿命/所有权：无资源改变。
-- 边界：TRUE包括NMI/故障/SVC，不代表许可系统调用。
+- 边界：Cortex-M 的 TRUE 包括 NMI、故障和 SVC。任何端口都要另外检查 API 的调用许可。
 
 <a id="api-rtos_port_init_stack"></a>
 #### `rtos_port_init_stack`
@@ -1107,8 +1309,8 @@ rtos_stack_t *rtos_port_init_stack(rtos_stack_t *stack_top,
 
 - 参数：stack_top：有效栈的一过末端；stack_size：栈字数，当前未用于边界校验；entry：非NULL入口；arg：可NULL初始R0。
 - 上下文：仅任务构造协议；应用用create/static。
-- 行为/阻塞：向下8字节对齐，写18个32位初始伪帧字；初始无S16-S31扩展软件帧。
-- 返回/失败：返回指向R3填充字的sp；不检查NULL/容量/可执行性。
+- 行为/阻塞：Cortex-M 栈顶向下 8 字节对齐，兼容端口写 18 个字。ESP 栈顶向下 16 字节对齐，RV32 和 Xtensa 分别预置 32 和 112 个字。
+- 返回/失败：返回初始帧低地址。调用前须验证栈地址、容量及入口函数。
 - 寿命/所有权：栈覆盖任务全过程，留足对齐、FPU及调用链真实需求。
 - 边界：18字初始帧不是完整栈预算；保存布局必须与汇编一致。
 
@@ -1123,7 +1325,7 @@ void rtos_port_context_switch(void);
 
 - 参数：无参数；内核已发布一致next/current。
 - 上下文：仅受保护的内核调度协议。
-- 行为/阻塞：可选记录pend时刻，写ICSR.PENDSVSET，DSB/ISB。
+- 行为/阻塞：Cortex-M 写 ICSR.PENDSVSET。ESP 合并请求，在外层恢复中断时同步陷入或在 IRQ 结束时提交。
 - 返回/失败：void；仅请求，实际切换等待异常/屏蔽条件允许。
 - 寿命/所有权：涉及任务和栈保持有效至切换完成。
 - 边界：不能以函数已返回推断目标任务已经运行。
@@ -1139,7 +1341,7 @@ void rtos_port_start_first_task(void) __attribute__((noreturn));
 
 - 参数：无参数；current和初始栈/向量/优先级有效。
 - 上下文：仅启动Thread。
-- 行为/阻塞：主线用 BASEPRI 和 SVC 安装首个 PSP。基线在 PRIMASK 下安装 PSP 并直接跳转。
+- 行为/阻塞：Cortex-M 主线用 SVC 安装首个 PSP，基线端口在 PRIMASK 下跳入任务。ESP 从初始帧执行 `mret` 或 `rfe`。
 - 返回/失败：声明noreturn，无配置错误返回。
 - 寿命/所有权：进入首个任务，不恢复原启动调用流程。
 - 边界：主线 SVC 须高于门槛。该入口不用于普通屏蔽恢复。
@@ -1162,6 +1364,22 @@ void rtos_port_start_scheduler(void);
 - 寿命/所有权：不配BSP时钟树或异常优先级，不可运行中重调。
 - 边界：选择与架构及浮点 ABI 匹配的单一入口，参照端口表核对 NVIC 位宽。
 
+<a id="api-rtos_esp_irq_handler"></a>
+#### `rtos_esp_irq_handler`
+
+类别：`weak_hook`。声明：[rtos_port.h](../BitRTOS/Core/Inc/rtos_port.h)。实现见 [ESP RV32](../BitRTOS/Port/GCC/ESP_RV32/port.c) 和 [ESP Xtensa](../BitRTOS/Port/GCC/ESP_XTENSA/port.c)。
+
+```c
+void rtos_esp_irq_handler(uint32_t line);
+```
+
+- 参数：`line` 为本核中断号，与外设源号、GPIO 编号及 NVIC 编码无关。
+- 上下文：仅 ESP 端口在独立中断栈上调用，已屏蔽可屏蔽中断。只调用契约明确允许的 ISR 接口，传入零等待。
+- 行为/阻塞：应用提供强定义，读取状态、确认外设中断并通知任务。多个源共用一条线时需检查全部源。禁止阻塞、开放嵌套或手工推进 Tick。
+- 返回/失败：无返回值。默认实现记录中断号、调用断言钩子并停机。自定义实现应处理未知中断，避免反复触发。
+- 寿命/所有权：配置路由并使能前先创建依赖对象，拆除前停源并确认无在途访问。中断唤醒的任务在分派结束后才可能接管 CPU。
+- 边界：保留端口时基中断。Xtensa 只分派一级中断。向量、时钟和 BSP 责任见[端口表](../BitRTOS/Port/README.md#esp)。
+
 <a id="api-rtos_port_sys_tick_handler"></a>
 #### `rtos_port_sys_tick_handler`
 
@@ -1171,8 +1389,8 @@ void rtos_port_start_scheduler(void);
 void rtos_port_sys_tick_handler(void);
 ```
 
-- 参数：无参数；BSP SysTick向量路由此入口一次。
-- 上下文：合法低优先级SysTick异常。
+- 参数：无参数。Cortex-M 的 BSP 从 SysTick 向量调用一次。ESP 由端口确认时基后调用。
+- 上下文：Cortex-M 的低优先级 SysTick 或 ESP 端口的时基 IRQ。
 - 行为/阻塞：RUNNING时enter→sched_tick→exit，其他状态空操作。
 - 返回/失败：void，无漏tick补偿。
 - 寿命/所有权：BSP可另维护HAL tick，不能重复推进RTOS tick。
@@ -1221,7 +1439,7 @@ void rtos_port_disable_interrupts(void);
 
 - 参数：无参数。
 - 上下文：掌握全局屏蔽协议的低层/启动代码。
-- 行为/阻塞：CPSID I置PRIMASK，不改临界区深度。
+- 行为/阻塞：Cortex-M 置 PRIMASK，RV32 清 MIE，Xtensa 将 INTLEVEL 提到 15。临界区深度不变。
 - 返回/失败：void，不返回旧状态。
 - 寿命/所有权：调用方安排恢复，不能等待被屏蔽的IRQ/任务。
 - 边界：不是嵌套保存/恢复接口。
@@ -1237,7 +1455,7 @@ void rtos_port_enable_interrupts(void);
 
 - 参数：无参数。
 - 上下文：掌握全局屏蔽协议的低层/启动代码。
-- 行为/阻塞：CPSIE I清PRIMASK，不清BASEPRI也不改深度。
+- 行为/阻塞：Cortex-M 清 PRIMASK，保留 BASEPRI。ESP 仅允许在临界区外的线程中恢复中断，可能提交待处理切换。
 - 返回/失败：void，无条件开启PRIMASK，不恢复原值。
 - 寿命/所有权：可能立即响应IRQ/切换，不能用于配对ENTER_CRITICAL。
 - 边界：不能据“与disable配对”的注释推断保留进入前状态。
@@ -1253,8 +1471,8 @@ uint32_t rtos_port_isr_priority(void);
 
 - 参数：无参数。
 - 上下文：任意上下文只读异常号与寄存器。
-- 行为/阻塞：IPSR<4返回0；外设IRQ读NVIC IP；其他系统异常读SHP。
-- 返回/失败：返回原始编码，可与0x50比较；Thread/NMI/HardFault均返回0。
+- 行为/阻塞：Cortex-M 读取 IPSR 和优先级寄存器。ESP 只读取 IRQ 分派标志。
+- 返回/失败：Cortex-M 返回硬件编码，Thread、NMI、HardFault 返回 0。ESP 分派中返回 1，其他时候返回 0。
 - 寿命/所有权：无资源变化，不阻塞。
 - 边界：0不区分Thread、固定异常和逻辑IRQ0；结合IPSR解释。
 
@@ -1269,8 +1487,8 @@ uint32_t rtos_port_get_interrupt_mask(void);
 
 - 参数：无参数。
 - 上下文：任意上下文只读寄存器。
-- 行为/阻塞：BASEPRI模式读BASEPRI，否则PRIMASK。
-- 返回/失败：原始值，不是许可调用RTOS的布尔结果。
+- 行为/阻塞：Cortex-M 读 BASEPRI 或 PRIMASK。RV32 返回 MIE 的逻辑反值，Xtensa 返回 PS.INTLEVEL。
+- 返回/失败：0 表示该端口的屏蔽域开放。API 许可还取决于上下文与功能契约。
 - 寿命/所有权：无资源变化。
 - 边界：判断IRQ进展还需PRIMASK、当前异常、NVIC等。
 
@@ -1283,9 +1501,9 @@ uint32_t rtos_port_get_interrupt_mask(void);
 void rtos_port_set_interrupt_mask(uint32_t mask);
 ```
 
-- 参数：mask：BASEPRI编码值或PRIMASK值，调用者保证硬件合法。
+- 参数：`mask` 取同一端口保存的值。Cortex-M 使用 BASEPRI 或 PRIMASK，RV32 用 0/1，Xtensa 用 0 至 15。
 - 上下文：掌握端口协议的低层代码。
-- 行为/阻塞：直接写所选寄存器并ISB，可加强/放松，不用BASEPRI_MAX且不改saved_mask或深度。
+- 行为/阻塞：Cortex-M 直接写所选寄存器并同步。ESP 在 IRQ 或临界区内保持屏蔽，线程恢复到 0 时可能先完成任务切换。
 - 返回/失败：void，无参数校验，无旧值返回。
 - 寿命/所有权：自行保存/恢复，不能破坏现有临界区。
 - 边界：逻辑优先级5不等于编码0x50；不能据它使高IRQ获得内核调用许可。
@@ -1343,7 +1561,7 @@ RTOS_ASSERT_ISR_STATE_OK(in_isr)
 RTOS_ASSERT_ISR_OK()
 ```
 
-- 参数与展开：开启时读取IPSR并委托STATE_OK；关闭时不读IPSR，不执行优先级检查。
+- 参数与展开：开启时读取端口 ISR 状态并委托 STATE_OK，关闭时不执行检查。
 - 上下文/失败：API入口的调试检查，不授权NMI/HardFault。
 - 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
 
@@ -1356,7 +1574,7 @@ RTOS_ASSERT_ISR_OK()
 RTOS_PORT_ENTER_CRITICAL()
 ```
 
-- 参数与展开：展开rtos_port_enter_critical，无参数。
+- 无参数。诊断关闭时调用 `rtos_port_enter_critical`，开启时由 `rtos_diag_lock` 包装。
 - 上下文/失败：完整继承inline的上下文、配对、屏蔽和禁止实际阻塞契约。
 - 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
 
@@ -1369,7 +1587,7 @@ RTOS_PORT_ENTER_CRITICAL()
 RTOS_PORT_EXIT_CRITICAL()
 ```
 
-- 参数与展开：展开rtos_port_exit_critical，无参数。
+- 无参数。诊断关闭时调用 `rtos_port_exit_critical`，开启时由 `rtos_diag_unlock` 包装。
 - 上下文/失败：完整继承inline契约；最外层退出可能立即切换任务。
 - 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
 
@@ -1380,7 +1598,7 @@ RTOS_PORT_EXIT_CRITICAL()
 RTOS_PORT_ENTER_LOCAL_CRITICAL()
 ```
 
-- 展开到 `rtos_port_enter_local_critical()`，继承同步叶子操作及调用上下文契约。
+- 诊断关闭时调用 `rtos_port_enter_local_critical()`，开启时由 `rtos_diag_lock` 包装。继承同步叶子操作及调用上下文契约。
 
 <a id="api-RTOS_PORT_EXIT_LOCAL_CRITICAL"></a>
 #### `RTOS_PORT_EXIT_LOCAL_CRITICAL`
@@ -1389,7 +1607,7 @@ RTOS_PORT_ENTER_LOCAL_CRITICAL()
 RTOS_PORT_EXIT_LOCAL_CRITICAL(mask)
 ```
 
-- 展开到 `rtos_port_exit_local_critical(mask)`，配对恢复同次进入保存的屏蔽值。
+- 诊断关闭时调用 `rtos_port_exit_local_critical(mask)`，开启时由 `rtos_diag_unlock` 包装。用同次进入保存的 `mask` 恢复。
 
 <a id="api-RTOS_PORT_IN_ISR"></a>
 #### `RTOS_PORT_IN_ISR`
@@ -1401,7 +1619,7 @@ RTOS_PORT_IN_ISR()
 ```
 
 - 参数与展开：展开rtos_port_in_isr，无参数。
-- 上下文/失败：仅报告IPSR是否非零，不报告API许可。
+- 上下文/失败：Cortex-M 报告 IPSR 是否非零，ESP 报告是否在 IRQ 分派中。仍需核对接口许可。
 - 所有权：不取得业务存储所有权，保护范围和副作用由上述展开决定。
 
 <a id="api-RTOS_PORT_DISABLE_INTERRUPTS"></a>
@@ -1506,11 +1724,12 @@ extern rtos_kernel_t rtos_kernel;
 |---|---|
 | top_of_stack / stack_base / stack_size | 内核保存的sp、最低地址、栈字数；top_of_stack必须偏移0。运行中保存sp可能落后实时PSP |
 | priority / base_priority / state / is_static / is_creating_task | 有效及基础优先级、状态、存储归属和创建者保护标志，应用只通过 API 操作 |
+| pi_slot | 求解继承时临界区内使用的临时编号，应用不得写入或用于识别任务 |
 | next_ready / prev_ready / next_all | 前两字段被 ready 环、delay 链或延期释放链复用；next_all 属于构造与存活地址登记桶 |
 | wait_node / wake_tick / blocked_on / wait_result | 内部等待协议；通知用blocked_on==(void*)tcb哨兵。唤醒/切换存在中间窗口，不能仅凭单字段判错 |
 | notify_value / notify_state | 值与内部IDLE/PENDING/RECEIVED状态；通过notify/wait消费，应用不直接改写 |
 | name / task_id / switch_count | 名称截断到MAX_TASK_NAME_LEN-1字节；ID是uint32计数，当前无耗尽拒绝，极限会回绕；切换计数也会回绕 |
-| stack_magic / perf_* | 条件编译字段，热路径统计未启用时相关 0 值不能解释为任务从未运行 |
+| stack_magic / perf_* | 按栈检查与热统计选项分别编译。热统计关闭时 TCB 省去运行计数和窗口基准，应用和内核须用相同配置全量重编 |
 
 `rtos_wait_node_t` 嵌入 TCB。内核维护 `tcb`、`wait_obj`、`next/prev`、`list_head`、`queued_priority`、`kind`、`flags` 和 `timed_out`。队列只在阻塞调用期间借用 `payload.queue.buffer` 及长度 `size`，直传仍复制消息。事件在 `payload.event` 中保存 `mask` 和清位前或超时摘链前的 `snapshot`。截止时刻在 TCB 的 `wake_tick` 中。应用不得自行改写内部节点。
 
@@ -1534,7 +1753,7 @@ sched_state/tick_count、switch_count、suspend_depth及perf字段均归内核�
 | MAX_PRIORITIES | 32；单32位位图，配置必须适合1..32，不提供扩成>32的实现 |
 | USE_TIME_SLICING | 1；抢占模式下控制Tick同级轮转；显式yield独立执行 |
 | USE_PREEMPTION | 1；0为合作模式，运行中的应用任务主动让出或阻塞才切换，idle仍可被唤醒任务替换 |
-| MINIMAL_STACK_SIZE | 建议值 128 字。创建下限默认为 96 字，开启 MPU 栈保护时为 112 字 |
+| MINIMAL_STACK_SIZE | Cortex-M 默认建议 128 字，创建下限 96 字，开启 MPU 栈保护时为 112 字。RV32 和 Xtensa 的创建下限分别为 128 和 256 字 |
 | IDLE_TASK_STACK_SIZE | 128字；idle静态栈，须满足真实调用需求 |
 | USE_IDLE_HOOK / USE_DELETE_HOOK | 1/0；控制调用点，不删除可覆盖弱符号本身 |
 | MAX_TASK_NAME_LEN | 16含NUL；默认最多15字节名称，不是Unicode字符数量 |
@@ -1639,6 +1858,17 @@ rtos_status_t rtos_sem_take(rtos_sem_t *sem, rtos_tick_t timeout);
 - **状态/所有权**：count>0时减一；等待时登记TCB节点。give直接授予等待者，此后take成功不再额外减count。优先级小者先，同优先级依等待次序。
 - **寿命/限制**：正常阻塞返回只读取TCB结果，不再访问已脱离的sem。没有令牌拥有者记录，删除任务不会自动补回它已经取得的令牌。
 
+<a id="api-rtos_sem_take_until"></a>
+#### `rtos_sem_take_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_sem.h) · [实现](../BitRTOS/IPC/rtos_sem.c)
+
+```c
+rtos_status_t rtos_sem_take_until(rtos_sem_t *sem, rtos_deadline_t deadline);
+```
+
+仅限线程。先尝试从已初始化的 `sem` 扣除一个令牌，资源不足时才按 `deadline` 计算剩余等待。无预算且无令牌返回 `RTOS_ERR_TIMEOUT`。阻塞中被关闭或挂起返回 `RTOS_ERR_DELETED`。空指针、初始化状态、调度限制与[相对等待](#api-rtos_sem_take)相同。ISR 即使传零预算也返回 `RTOS_ERR_ISR`。
+
 <a id="api-rtos_sem_give"></a>
 
 #### rtos_sem_give
@@ -1709,8 +1939,19 @@ rtos_status_t rtos_mutex_take(rtos_mutex_t *mutex, rtos_tick_t timeout);
 - **参数**：mutex已初始化且有效；timeout为tick。
 - 仅有当前 TCB 的任务可取锁。已初始化对象在 ISR 中返回 `RTOS_ERR_ISR`，即使零等待也如此。启动阶段无当前任务时返回 `RTOS_ERR_SCHED`，不写 owner 和递归计数。竞争且非零等待时可阻塞。
 - **返回**：RTOS_OK；NULL为RTOS_ERR_NULL；未初始化为RTOS_ERR_PARAM；ISR为RTOS_ERR_ISR；递归数UINT32_MAX时再次take为RTOS_ERR_OVERFLOW；他人持锁且RTOS_NO_WAIT/超时为RTOS_ERR_TIMEOUT；需阻塞但条件不允许为RTOS_ERR_SCHED；销毁撤销等待或未确认交接、挂起中止仍登记的等待时为RTOS_ERR_DELETED。
-- **状态/失败**：空闲时owner设当前任务、递归数1；自身持有时递归数加一。竞争时登记依赖并求传递优先级继承。give在唤醒的任务可运行前保留owner，阻塞的take恢复后在内核临界区确认交接。成功确认后任务可以访问受保护资源。溢出保持原所有权/计数。
+- **状态/失败**：空闲时owner设当前任务、递归数1；自身持有时递归数加一。允许阻塞的竞争者先登记等待关系，只有捐赠强于持锁者当前有效等级时才传播提升。give在唤醒的任务可运行前保留owner，阻塞的take恢复后在内核临界区确认交接。成功确认后任务可以访问受保护资源。溢出保持原所有权/计数。
 - **限制**：继承不解除锁顺序死锁。删除持有任务可触发锁转交，但不保证被保护业务数据已经恢复一致；需业务设计恢复协议。
+
+<a id="api-rtos_mutex_take_until"></a>
+#### `rtos_mutex_take_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_mutex.h) · [实现](../BitRTOS/IPC/rtos_mutex.c)
+
+```c
+rtos_status_t rtos_mutex_take_until(rtos_mutex_t *mutex, rtos_deadline_t deadline);
+```
+
+仅限有当前任务的线程。先尝试获得已初始化的 `mutex` 或递归加锁。若被他人占用且 `deadline` 已到期，返回 `RTOS_ERR_TIMEOUT`，不会登记捐赠。实际等待时使用剩余 Tick。递归溢出、交接、关闭、调度限制与[取锁](#api-rtos_mutex_take)一致。只有 `RTOS_OK` 增加持锁层数。
 
 <a id="api-rtos_mutex_give"></a>
 
@@ -1770,7 +2011,7 @@ rtos_status_t rtos_queue_send(rtos_queue_t *queue, const void *item, rtos_tick_t
 - **上下文/阻塞**：任务；启动仅立即路径；合法ISR必须RTOS_NO_WAIT。高优先级ISR仍禁止，关断言不保证拒绝。满且非零等待时可能阻塞。
 - **返回**：RTOS_OK；NULL queue/item为RTOS_ERR_NULL；未初始化或检测到错误等待缓冲为RTOS_ERR_PARAM；ISR非零timeout为RTOS_ERR_ISR；RTOS_NO_WAIT且满/实际超时为RTOS_ERR_TIMEOUT；需阻塞但不允许为RTOS_ERR_SCHED；销毁/挂起中止等待为RTOS_ERR_DELETED。
 - **状态/所有权**：有接收等待者时直接复制到其缓冲并唤醒，否则复制进环形缓存。阻塞时保存item指针，接收者可能代为复制入队。RTOS_OK表示已接纳，业务完成由应用另行确认。
-- **限制**：按固定字节数复制。直传执行一次复制，单字节通过字符读写完成，其余宽度使用 `memcpy`。指针消息只复制指针值，业务内存寿命由应用管理。源码重试分支复用原timeout，跨重试的等待可能超过该值。
+- **限制**：按固定字节数复制。直传执行一次复制，单字节通过字符读写完成，其余宽度使用 `memcpy`。指针消息只复制指针值，业务内存寿命由应用管理。防御性重试沿用第一次登记时确定的预算。
 
 <a id="api-rtos_queue_recv"></a>
 
@@ -1784,7 +2025,29 @@ rtos_status_t rtos_queue_recv(rtos_queue_t *queue, void *item, rtos_tick_t timeo
 - **上下文/阻塞**：任务；启动仅立即路径；合法ISR必须RTOS_NO_WAIT。空且非零等待时可阻塞，不能持有外层临界区。
 - **返回**：RTOS_OK；NULL为RTOS_ERR_NULL；未初始化或等待缓冲不匹配为RTOS_ERR_PARAM；ISR非零timeout为RTOS_ERR_ISR；RTOS_NO_WAIT且空/超时为RTOS_ERR_TIMEOUT；不允许阻塞为RTOS_ERR_SCHED；销毁/挂起中止等待为RTOS_ERR_DELETED。
 - **状态/输出**：有数据时复制出一条，必要时代阻塞发送者填补空位并保留其头插意图。等待时保存输出指针，发送者可直写后唤醒。正常RTOS_ERR_TIMEOUT/RTOS_ERR_DELETED路径不写业务输出。
-- **限制**：仅在RTOS_OK时将输出当作新消息；错误时不能消费旧哨兵值。损坏对象不提供事务回滚保证。源码重试分支仍复用原timeout。
+- **限制**：仅在RTOS_OK时将输出当作新消息；错误时不能消费旧哨兵值。损坏对象不提供事务回滚保证。防御性重试只等待首次预算中的剩余部分。
+
+<a id="api-rtos_queue_send_until"></a>
+#### `rtos_queue_send_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_queue.h) · [实现](../BitRTOS/IPC/rtos_queue.c)
+
+```c
+rtos_status_t rtos_queue_send_until(rtos_queue_t *queue, const void *item, rtos_deadline_t deadline, rtos_bool_t to_front);
+```
+
+仅限线程。`queue` 已初始化，`item` 覆盖完整消息且在返回前保持可读、稳定。`to_front` 为真时优先入队首。直传与有空槽的路径可立即成功。队满时按 `deadline` 的剩余预算登记或返回 `RTOS_ERR_TIMEOUT`。阻塞发送者可由接收者代办复制。失败码、存储寿命及指针消息归属同[队列发送](#api-rtos_queue_send)。ISR 请使用相对接口并传零等待。
+
+<a id="api-rtos_queue_recv_until"></a>
+#### `rtos_queue_recv_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_queue.h) · [实现](../BitRTOS/IPC/rtos_queue.c)
+
+```c
+rtos_status_t rtos_queue_recv_until(rtos_queue_t *queue, void *item, rtos_deadline_t deadline);
+```
+
+仅限线程。`queue` 已初始化，`item` 指向接收完整消息所需的独占可写区域。优先接收已排队消息。队空时按 `deadline` 的剩余预算登记或返回 `RTOS_ERR_TIMEOUT`。正常超时与取消不改写业务输出。缓冲区不可与发送源、队列缓存或控制块重叠，其他规则见[队列接收](#api-rtos_queue_recv)。
 
 <a id="api-rtos_queue_get_count"></a>
 
@@ -1853,9 +2116,9 @@ rtos_event_bits_t rtos_event_set(rtos_event_t *event, rtos_event_bits_t bits);
 ```
 
 - **参数**：event已初始化且有效；bits为置位掩码，0不新增位；应用使用低24位。
-- **上下文/阻塞**：启动、任务或合法ISR；有优先级断言，不等待。临界区内可扫描并唤醒多个等待者。
-- **返回**：返回遍历和消费清位后的完整event->bits；NULL或未初始化（含受保护复查失败）返回0，无独立错误码。
-- **状态**：先OR bits，沿优先级等待链逐个判断；满足者先保存完整快照，再依RTOS_EVENT_CLEAR_ON_EXIT清等待掩码并唤醒。先消费会影响后续等待者。
+- 可在启动阶段、任务或合规 ISR 中调用，有中断优先级断言。调用不等待，临界区内最坏仍可检查并唤醒整条等待链。
+- 返回消费后的完整剩余位集合。空指针或对象未初始化时返回 0，含临界区内二次检查发现关闭的情况。
+- 单个等待者直接检查。多个等待者的完整掩码和模式相同时可共用判定。清位请求只允许首位消费相同条件。混合等待按有效优先级与同级登记顺序处理，先给每位命中者保存当时的完整快照，再按其请求清位。没有新增的相关位时可以跳过后续判定。`wait_interest` 与 `is_uniform` 由内核维护，应用不得读写这些字段来预测唤醒结果。
 - **限制**：不是无条件广播。返回最终剩余位，可不同于被唤醒者的快照。实现未屏蔽/拒绝高8位，不据此宣称公开接口已扩展为32位事件。
 
 <a id="api-rtos_event_clear"></a>
@@ -1884,6 +2147,17 @@ rtos_event_bits_t rtos_event_wait(rtos_event_t *event, rtos_event_bits_t bits, u
 - **返回**：满足时为清位前完整快照；RTOS_NO_WAIT未满足时为当时完整快照；超时为超时发生时的完整快照。NULL/未初始化、bits=0、非法mode、ISR非零等待、不可阻塞、deinit/挂起取消均返回0。
 - **状态/输出**：满足且要求RTOS_EVENT_CLEAR_ON_EXIT时清整个等待掩码；RTOS_EVENT_WAIT_ANY检查任一位，RTOS_EVENT_WAIT_ALL检查全部位。等待参数与结果存TCB节点；超时在对象仍受保护时抓快照，阻塞返回不再读取event。
 - **限制**：非零结果不等于满足，必须按原bits/mode判断；0不能区分合法零、错误、超时或取消。返回类型不是rtos_status_t。
+
+<a id="api-rtos_event_wait_until"></a>
+#### `rtos_event_wait_until`
+
+[声明](../BitRTOS/Core/Inc/rtos_event.h) · [实现](../BitRTOS/IPC/rtos_event.c)
+
+```c
+rtos_event_bits_t rtos_event_wait_until(rtos_event_t *event, rtos_event_bits_t bits, uint32_t mode, rtos_deadline_t deadline);
+```
+
+仅限线程。对已初始化的 `event` 使用非零掩码 `bits` 和 `mode` 指定的 ANY、ALL 和可选 CLEAR 条件。资源已满足时即使 `deadline` 到期也返回清位前快照。未满足时只登记剩余时间。无等待预算或真实超时返回裁定时的位快照，可能非零。对象关闭、非法调用、ISR 或拒绝阻塞可返回零。必须按原掩码和模式判断成功，见[事件等待](#api-rtos_event_wait)。
 
 <a id="api-rtos_event_get"></a>
 
@@ -2152,8 +2426,8 @@ rtos_timer_mode_t仅接受ONE_SHOT=0、PERIODIC=1。对象字段由实现维护�
   已接纳命令的数量快照，再按FIFO消费这个有界前缀，最后同步应用本次命令。
   消费前缀只执行控制命令，不嵌套派发定时器回调；快照后到达的命令留给后续批次。
 - 每次出队和每条命令的应用分别使用各自临界区，不持有覆盖整个批次的外层临界区；
-  两条命令之间允许合法IRQ及更高优先级任务运行。START/活跃对象改周期仍需O(N)有序
-  插链，N为活跃定时器数，因此“每命令短临界区”不表示常数时间或固定最大屏蔽时延。
+  两条命令之间允许合法 IRQ 及更高优先级任务运行。活跃链首插、尾插和已知节点摘除为 O(1)，
+  同期限按插入先后排列。中间插入最坏 O(N)，N 为活跃定时器数，需纳入屏蔽时间预算。
 - 命令应用时重检is_initialized与generation。若前缀中的DELETE已删除目标，随后本次
   回调控制API返回PARAM；同址重建后的旧代次命令不影响新对象。异步投递返回OK仍只是
   接纳成功，不向原投递者追报消费时的代次失效；这也不允许提前释放对象存储。
@@ -2193,7 +2467,7 @@ DWT 窗口可能过长时，CPU 和空闲占比都填零且有效位清零。系
 这依赖时钟连续、主频稳定和 Tick 正常推进。停表、变频、长时间挂起调度器或多圈 Tick
 须由应用丢弃对应窗口。即便频繁查询，累计 run_cycles 仍为 32 位，run_time_us 由它换算。
 
-get_system 会推进已登记任务的窗口基准。随后立即 get_task 读取的是新窗口。
+开启热统计时，get_system 会推进已登记任务的窗口基准。随后立即 get_task 读取的是新窗口。
 表外任务的累计计数和身份仍可读，但没有对应窗口基准，CPU 值为零且有效位清零。
 删除已登记的任务只释放相应观察槽，表外任务不会因此自动补登。
 输出指针只检查NULL，不验证可访问性/实际数组大小/与内核对象别名。
@@ -2398,6 +2672,79 @@ rtos_status_t rtos_timer_init(void);
 - 生命周期/边界：初始化不能用于运行中重置服务；调用方不拥有服务TCB/栈。USE_TIMERS=0仅跳过kernel自动调用，timer.c本身未裁剪。
 - 源码：[声明](../BitRTOS/Core/Inc/rtos_timer.h)；[实现](../BitRTOS/Services/rtos_timer.c)。
 
+<a id="api-rtos_diag_start"></a>
+#### rtos_diag_start
+
+```c
+rtos_status_t rtos_diag_start(uint32_t limit);
+```
+
+开启一个新诊断窗口。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。只供调度已经运行的任务在未屏蔽的普通上下文调用。`limit` 是当前诊断计数源的原始计数，范围 0 至 INT32_MAX，0 关闭超限计数。只有 Tick 时必须为 0。成功返回 RTOS_OK，清空统计并递增窗口编号，旧记录随即失效。ISR 返回 RTOS_ERR_ISR，调度未运行、已进入临界区或入口屏蔽不合约返回 RTOS_ERR_SCHED。重复开启返回 RTOS_ERR_ALREADY，频率无效、DWT 未使能或阈值非法返回 RTOS_ERR_PARAM，窗口号用尽返回 RTOS_ERR_OVERFLOW。失败保留原窗口，函数不会等待资源。
+
+<a id="api-rtos_diag_stop"></a>
+#### rtos_diag_stop
+
+```c
+rtos_status_t rtos_diag_stop(void);
+```
+
+冻结一个窗口。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。无参数。任务在外层临界区之外停止记录，保存末端时基，之后允许反复读取。成功返回 RTOS_OK。ISR 返回 RTOS_ERR_ISR，未运行、重复停止或窗口内的临界区尚未结束返回 RTOS_ERR_SCHED。无等待。冻结不停止外设、任务和调度，也不会把数据持久化。
+
+<a id="api-rtos_diag_mark"></a>
+#### rtos_diag_mark
+
+```c
+rtos_status_t rtos_diag_mark(uint16_t flow, uint32_t sequence,
+                             rtos_diag_stage_t stage, rtos_status_t status);
+```
+
+在业务边界写一条记录。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。任务和允许系统调用的 ISR 可用，禁止更高优先级 ISR。`flow` 是非零的 16 位业务编号，`sequence` 是该路请求的 32 位编号，可为零。`stage` 依次可取 BEGIN、IRQ、PUBLISH、TAKE、DONE，均带 RTOS_DIAG_ 前缀。IRQ 标记只允许在 ISR 中写。`status` 用该阶段的真实 BitRTOS 返回码（−10 到 0）。无等待，不保留业务对象。成功返回 RTOS_OK，满环覆盖最早一条并递增 overwritten。窗口未开返回 RTOS_ERR_SCHED，参数错误返回 RTOS_ERR_PARAM。记录编号耗尽后拒绝新记录并饱和累加 rejected，返回 RTOS_ERR_OVERFLOW。诊断失败不能替代业务操作自身的错误处理。
+
+<a id="api-rtos_diag_snapshot"></a>
+#### rtos_diag_snapshot
+
+```c
+rtos_status_t rtos_diag_snapshot(rtos_diag_report_t *report);
+```
+
+复制报告并校验时钟窗口。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。任务传入可写、独占的 `report`。一次短暂屏蔽拷贝计数与两个最长区间，锁外判定时钟一致性。运行中只统计已结束区间，冻结后重复读取不消费事件。成功返回 RTOS_OK，仍须检查 clock_state。首次启动前返回 RTOS_ERR_SCHED，空输出返回 RTOS_ERR_NULL，ISR 返回 RTOS_ERR_ISR。失败保持输出不变。file 指向固件常量，不能释放，无记录或仅 Tick 时为 NULL。
+
+<a id="api-rtos_diag_read"></a>
+#### rtos_diag_read
+
+```c
+rtos_status_t rtos_diag_read(uint32_t session, uint32_t index, rtos_diag_event_t *event);
+```
+
+按窗口编号读取事件。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。任务传入快照的 `session`，从 overwritten + 1 至 total 的绝对记录号 `index`，以及独占的可写 `event`。每次只拷贝一条，无等待。成功返回 RTOS_OK。空输出返回 RTOS_ERR_NULL，ISR 返回 RTOS_ERR_ISR。参数为零或超出本窗口末尾返回 RTOS_ERR_PARAM，换窗返回 RTOS_ERR_DELETED，记录被覆盖返回 RTOS_ERR_OVERFLOW。失败保持输出不变。需要一致批次时先冻结，并让单一任务负责换窗。
+
+<a id="api-rtos_diag_counter"></a>
+#### rtos_diag_counter
+
+```c
+uint32_t rtos_diag_counter(void);
+```
+
+BSP 原始时钟。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。仅在 `RTOS_CONFIG_DIAG_CLOCK=RTOS_DIAG_CLOCK_BSP` 时由 BSP 实现，无参数，返回单调递增、自然回绕的 32 位原始计数。`RTOS_CONFIG_DIAG_HZ` 声明每秒计数，要求 1 至 UINT32_MAX。允许在任务、中断和屏蔽窗口调用。必须有界、无锁、无阻塞、无读清副作用，不调用 RTOS、不等待软件溢出中断。必须在开启窗口前使能，整个会话频率保持不变。缺少实现时链接应失败。
+
+<a id="api-rtos_diag_lock"></a>
+#### rtos_diag_lock
+
+```c
+uint32_t rtos_diag_lock(const char *file, uint32_t line, rtos_bool_t local);
+```
+
+临界区进入的诊断实现。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。仅供端口宏。`file` 是静态文件名，`line` 是入口行号，`local` 选择局部或全局屏蔽。先执行原始进入操作，窗口打开时按最外层入口归类。返回保存的屏蔽值，局部调用必须配对传回。禁止直接从应用调用或混用原语与宏。
+
+<a id="api-rtos_diag_unlock"></a>
+#### rtos_diag_unlock
+
+```c
+void rtos_diag_unlock(uint32_t saved, rtos_bool_t local);
+```
+
+临界区退出的诊断实现。仅在 `RTOS_CONFIG_USE_DIAG=1` 时可用。仅供端口宏。`local` 必须与进入时相同，局部模式的 `saved` 是同次进入的返回值，全局模式使用端口保存槽。先结束统计，再由原始退出操作恢复中断状态，可能发生任务切换。无返回值。
+
 <a id="api-rtos_perf_init"></a>
 
 #### rtos_perf_init
@@ -2425,8 +2772,8 @@ void rtos_perf_reset(void);
 - 分类：application。
 - 参数：无参数。
 - 上下文：公共契约为Thread；入口RTOS_ASSERT_ISR_OK仅检查允许的ISR优先级，未强制拒绝所有ISR。
-- 阻塞：不等待，持临界区遍历已注册任务。
-- 返回/副作用：void；按同一采样时刻更新系统和已注册任务的窗口基准，热统计开启时包含当前运行片段。保留累计值、DWT计数和快速查询缓存。
+- 不阻塞。热统计关闭时不遍历任务或维护窗口。
+- 无返回值。热统计开启时，在临界区内按同一采样时刻推进系统和已登记任务的基准，包含当前运行片段。保留累计值、DWT 计数和已发布的快速缓存，阻止正在换算的旧快照稍后覆盖缓存。
 - 生命周期/边界：与查询共享窗口，多个诊断调用者需协调测量周期；不能把reset理解为重新初始化注册表。
 - 源码：[声明](../BitRTOS/Core/Inc/rtos_perf.h)；[实现](../BitRTOS/Services/rtos_perf.c)。
 
@@ -2441,8 +2788,8 @@ rtos_status_t rtos_perf_get_system(rtos_perf_system_t *stats);
 - 分类：application。
 - 参数：stats：外部可写rtos_perf_system_t，非NULL，避免与内部对象别名。
 - 上下文：Thread；入口只有syscall优先级断言，不提供ISR错误码。
-- 阻塞：不等待，但临界区内计算并遍历任务注册表推进窗口。
-- 返回/副作用：NULL返回NULL错误且不写输出；成功填满快照并返回OK，更新快速CPU/切换率缓存和整个测量窗口。开启热统计时，当前空闲片段和已注册任务基准都按本次采样时刻计算。
+- 不阻塞。热统计关闭时不遍历登记表，计时统计字段填零，CPU 有效位清零。任务登记数、完整性、运行 tick 和时钟仍可读。
+- 空指针返回 `RTOS_ERR_NULL`。成功填满快照并返回 `RTOS_OK`。热统计开启时，在临界区采样并按同一时刻推进整个窗口和任务基准，包含尚未结算的运行片段。在临界区外换算，仅当窗口未再推进才发布快速缓存。调用返回前由调用方独占输出区。
 - 生命周期/边界：uptime_ticks为32位tick；uptime_ms由其换算，不是64位长运行计时。latency_max来自累计最大值，平均/count来自窗口；详见字段表。
 - 源码：[声明](../BitRTOS/Core/Inc/rtos_perf.h)；[实现](../BitRTOS/Services/rtos_perf.c)。
 
@@ -2539,6 +2886,21 @@ rtos_status_t rtos_perf_get_all_tasks_basic(rtos_perf_task_t *stats_array, uint3
 - 不阻塞。临界区内逐项复制任务字段，完全跳过栈扫描。退出后只根据值拷贝换算百分比和微秒。不会推进全局窗口。
 - 成功返回 OK。仅提供栈总字节数，栈已用、空闲值和 `RTOS_PERF_VALID_STACK` 均为零。窗口 CPU 仍需单独检查有效位。
 - 输出数组为空返回 NULL 错误，容量为零返回 PARAM，失败不改写数组和条数。监控关闭时宏求值各参数一次，返回 PARAM。
+- [声明](../BitRTOS/Core/Inc/rtos_perf.h)和[实现](../BitRTOS/Services/rtos_perf.c)，用法见[观察示例](../examples/observation.c)。
+
+<a id="api-rtos_perf_scan_stack"></a>
+
+#### rtos_perf_scan_stack
+
+```c
+rtos_status_t rtos_perf_scan_stack(uint32_t index, uint32_t task_id, uint32_t budget_words, uint32_t *cursor_words, uint32_t *free_bytes);
+```
+
+- 应用接口，限任务上下文。非阻塞。先用 [基础批量查询](#api-rtos_perf_get_all_tasks_basic) 取得登记行，以其零基行号 `index` 和同一行的 `task_id` 开始。每次最多检查 `budget_words` 个 32 位字。
+- `cursor_words` 和 `free_bytes` 指向独占且互不重叠的可写变量。游标初值 0，仅在同一任务的后续步骤原样传回。成功返回 `RTOS_OK`，写入已扣除 MPU 预留区的剩余字节估计并清零游标。
+- `RTOS_ERR_BUSY` 表示仍有未检查的范围，仅推进游标，下一次继续。任务运行可能改变已检查部分，跨段结果可能高估剩余空间。需要单次完整测量时用 [单任务查询](#api-rtos_perf_get_task)。
+- 其他错误保留两个变量。槽空、未发布或任务编号不匹配返回 `RTOS_ERR_DELETED`，包括登记表换位，丢弃进度后重新取表。不得跨任务编号回绕复用游标。
+- 任一输出指针为空返回 `RTOS_ERR_NULL`。零预算、同址输出、索引超出登记表配置容量或游标超过栈长返回 `RTOS_ERR_PARAM`。合法参数从 ISR 调用返回 `RTOS_ERR_ISR`。关闭监视器时宏对各参数求值一次，返回 `RTOS_ERR_PARAM`。
 - [声明](../BitRTOS/Core/Inc/rtos_perf.h)和[实现](../BitRTOS/Services/rtos_perf.c)，用法见[观察示例](../examples/observation.c)。
 
 <a id="api-rtos_perf_get_cpu_usage"></a>
