@@ -61,10 +61,8 @@ def _fields(row: str, tag: str, names: str) -> dict:
     return result
 
 
-def _frames(path: pathlib.Path) -> list[str]:
+def _frames(data: bytes) -> list[str]:
     """Allow unrelated UART lines, reject torn, joined or repeated captures."""
-    with path.open("rb") as stream:
-        data = stream.read(1048577)
     _require(len(data) <= 1048576, "一次只读取不超过 1 MiB 的单窗口日志")
     rows = []
     checksum = 2166136261
@@ -176,8 +174,14 @@ def _request(events: list[dict], header: dict, critical: dict,
 
 def diagnose(path: pathlib.Path, budget_us: int | None = None) -> dict:
     """Read one BD1 window. Raise ValueError on invalid data or budget."""
+    with path.open("rb") as stream:
+        return diagnose_bytes(stream.read(1048577), budget_us)
+
+
+def diagnose_bytes(data: bytes, budget_us: int | None = None) -> dict:
+    """Decode one in-memory BD1 capture with the same checks as a UART log."""
     _require(budget_us is None or budget_us > 0, "预算必须为正整数微秒")
-    rows = _frames(path)
+    rows = _frames(data)
     header = _fields(
         rows[0], "B", "session source hz tick_hz start start_tick end end_tick "
         "state limit total overwritten rejected mask")

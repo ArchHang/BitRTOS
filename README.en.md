@@ -32,11 +32,13 @@ Try the [heartbeat task](docs/en/README.md#heartbeat) with a GPIO toggle functio
 | Handle producer overload and retire buffers safely | [Sampling pipeline](docs/en/README.md#workflow) |
 | Investigate stalled work or unexpected latency | [Diagnostic windows](docs/en/README.md#diagnostic-window) and [troubleshooting](docs/en/README.md#engineering) |
 | Expose a USB device to a host | [CDC ACM, HID and MSC](docs/en/README.md#usb) |
-| Review a change with a coding assistant | [Engineering workflow](docs/en/README.md#contract-checks) and [machine-readable index](docs/api_index.json) |
+| Review a change with a coding assistant | [Skill and MCP setup](docs/en/README.md#ai-tools), [engineering workflow](docs/en/README.md#contract-checks) and [machine-readable index](docs/api_index.json) |
+
+Open this repository in Codex and try `$bitrtos Review queue capacity, waits and failure handling in examples/handbook.c`. The [BitRTOS skill](.agents/skills/bitrtos/SKILL.md) works with the standard CLI alone. Other MCP clients can use the [optional read-only server](tools/bitrtos_mcp.py) independently.
 
 ## Check an integration
 
-Run these commands from the repository root with Python 3.9 or later. The [tools](tools/bitrtos.py) use the standard library and stay out of the firmware build.
+Run these commands from the repository root with Python 3.9 or later. The [CLI](tools/bitrtos.py) uses the standard library and stays out of the firmware build. The optional MCP server has its own [Python 3.10+ environment](docs/en/README.md#ai-tools).
 
 ```sh
 python -B tools/bitrtos.py lookup rtos_queue_send --lang en

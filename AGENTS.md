@@ -2,6 +2,8 @@
 
 **简体中文** · [English contributor and AI guide](docs/en/README.md#engineering)
 
+仓库级 [`$bitrtos`](.agents/skills/bitrtos/SKILL.md) 提供接入与审查流程。[本地 MCP 服务](docs/README.md#ai-tools)按需启用。选择与目标版本对应的工具和契约，遵守用户选定的读取范围。若 MCP 返回 `next_offset`，继续分页直至读完需要的记录。工具报错与发现应用缺陷应分开报告。
+
 1. 先看[接入指南](docs/README.md#integration)，确认目标 MCU、[处理器端口](BitRTOS/Port/README.md)、浮点 ABI、中断优先级位数及 [rtos_config.h](BitRTOS/Core/Inc/rtos_config.h) 中实际启用的功能。
 2. 在 [API 索引](docs/api_index.json) 中按完整符号名检索。`header` 指向声明，`implementation` 指向实现，`document` 和 `anchor` 定位调用契约。若实现由 BSP 提供，检查 `provided_by`。
 3. 核对参数单位、调用上下文、阻塞条件、返回值和失败时的输出。先阅读[示例](examples/README.md)再组合接口。应用只调用契约允许的入口，不修改 TCB、等待节点或调度器状态。

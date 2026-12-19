@@ -90,14 +90,15 @@ def _sources(paths: list[pathlib.Path]) -> dict:
     return sources
 
 
-def _lookup(entries: dict, name: str, config: dict, lang: str = "zh") -> dict:
+def lookup(entries: dict, name: str, config: dict, lang: str = "zh") -> dict:
     """Return the chosen language without changing the canonical entry."""
     if name not in entries:
         choices = difflib.get_close_matches(name, entries)
         raise ValueError(f"unknown symbol {name}, candidates: {choices}")
     row = entries[name].copy()
     if lang == "en":
-        row["document"] = contracts.API_EN.relative_to(contracts.ROOT).as_posix()
+        path = contracts.API_EN.relative_to(contracts.ROOT)
+        row["document"] = path.as_posix()
     examples = []
     pattern = re.compile(r"\b" + re.escape(name) + r"\s*\(")
     for file in sorted((contracts.ROOT / "examples").glob("*.c")):
@@ -118,6 +119,40 @@ def _lookup(entries: dict, name: str, config: dict, lang: str = "zh") -> dict:
         "parameter_limits": storage.limits(row.get("contract", {}), config),
         "examples": examples,
     }
+
+
+def inspect_sources(
+    sources: dict[str, str],
+    entries: dict,
+    config: dict,
+    irq: list[str],
+    transfer_queues: list[str],
+    require_capacity: bool,
+) -> dict:
+    """Check one target's named C units after handling GCC line markers."""
+    result = usage.inspect_files(
+        sources,
+        entries,
+        _roots(irq, config),
+        config,
+        set(transfer_queues),
+        require_capacity=require_capacity,
+    )
+    result["stage"] = "source"
+    result["irq_entries"] = irq
+    result["transfer_queues"] = transfer_queues
+    result["source_modes"] = sorted({
+        "preprocessed" if name.lower().endswith(".i") else "raw"
+        for name in sources
+    })
+    result["limits"] = [
+        "lexical calls, no full control flow or alias analysis",
+        "raw source includes inactive branches",
+        "no runtime priority or storage-lifetime proof",
+    ]
+    result["not_run"] = ["compile", "link", "emulator", "hardware"]
+    result["status"] = resources.status(result["findings"])
+    return result
 
 
 def _execute(args: argparse.Namespace) -> dict:
@@ -163,7 +198,7 @@ def _execute(args: argparse.Namespace) -> dict:
         "errors": [],
     }
     if args.command == "lookup":
-        data.update(_lookup(entries, args.name, config, args.lang))
+        data.update(lookup(entries, args.name, config, args.lang))
     elif args.command == "list":
         data["matches"] = [
             name
@@ -175,46 +210,23 @@ def _execute(args: argparse.Namespace) -> dict:
         if args.command == "verify":
             contracts.sections(entries)
             contracts.sections(entries, "en")
-            if (
-                contracts.fingerprint(index["entries"])
-                != index["reference_sha256"]
-            ):
-                raise ValueError(
-                    "reference drift in API index, headers, manual or examples"
-                )
+            contracts.verify_fingerprint(index)
         paths = (
             args.paths
             if args.command == "check"
             else [contracts.ROOT / "examples"]
         )
-        roots = _roots(args.irq, config)
         data.update(
-            usage.inspect_files(
+            inspect_sources(
                 _sources(paths),
                 entries,
-                roots,
                 config,
-                set(args.transfer_queue),
-                require_capacity=args.require_capacity,
+                args.irq,
+                args.transfer_queue,
+                args.require_capacity,
             )
         )
-        data["stage"] = "source"
-        data["irq_entries"] = args.irq
-        data["transfer_queues"] = args.transfer_queue
-        data["source_modes"] = sorted(
-            {
-                "preprocessed" if p.suffix.lower() == ".i" else "raw"
-                for p in paths
-            }
-        )
-        data["limits"] = [
-            "lexical calls, no full control flow or alias analysis",
-            "raw source includes inactive branches",
-            "no runtime priority or storage-lifetime proof",
-        ]
-        data["not_run"] = ["compile", "link", "emulator", "hardware"]
         data["strict"] = args.strict
-        data["status"] = resources.status(data["findings"])
         if artifact:
             data["source_status"] = data["status"]
             data["resources"] = artifact

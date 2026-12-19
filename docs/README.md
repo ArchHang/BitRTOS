@@ -21,7 +21,7 @@
 | 按公共头文件查 API 的原型、参数、返回值和源码 | [API 参考](api.md#catalog) |
 | 编写任务和 ISR、管理关闭顺序、诊断静默错误 | [编码、审查与排障](#engineering) |
 | 核对调度数据结构、等待链不变式、上下文切换和内存算法 | [内部架构设计](rtos_design.md) |
-| 让代码助手查找精确符号和独立编译示例 | [AI 开发指南](../AGENTS.md)、[API 索引 JSON](api_index.json)、[例程源码](../examples/README.md) |
+| 让代码助手查契约、审查调用链和分析运行记录 | [Skill 与 MCP 接入](#ai-tools)、[AI 开发指南](../AGENTS.md)、[API 索引 JSON](api_index.json) |
 
 ### 工程中的层次
 
@@ -1758,6 +1758,63 @@ Handler 使用的 MSP 需单独分析。故障路径应避免依赖可能停滞�
 4. 对并发边界给出输入、预期状态和可独立判定的结果。用板上状态变化及业务输出确认行为。
 
 可从 [AI 项目入口](../AGENTS.md) 和 [可编译示例](../examples/README.md) 开始。
+
+<a id="ai-tools"></a>
+### 在代码助手中使用 BitRTOS
+
+**从 Skill 开始。** 用 Codex 打开 BitRTOS 仓库或它的子目录，在新会话中输入 `$bitrtos 审查 examples/handbook.c 中的队列容量、等待条件和失败处理，标明还缺哪些验证`。[项目 Skill](../.agents/skills/bitrtos/SKILL.md) 引导助手先读契约、跟踪所有权及中断调用链，再用[命令行工具](#contract-checks)复核。只用 Skill 时，运行 CLI 需要 Python 3.9 及以上版本，无需安装 MCP。
+
+如果平时打开的是独立应用仓库，把整个 `.agents/skills/bitrtos/` 复制到应用的同一路径，并告诉助手对应版本的 BitRTOS 仓库位置。仅复制内核目录不会带上工具、索引和 API 参考。没有发现 Skill 时，检查隐藏目录是否复制完整，重新打开项目并查看技能列表。
+
+#### 让编辑器直接调用工具
+
+支持 MCP 的客户端可独立启动[本地服务](../tools/bitrtos_mcp.py)。以下示例使用 Codex。安装 `uv`，将脚本路径换成绝对路径，在可信项目的 `.codex/config.toml` 中合并这一段。首次运行需要准备 Python 3.10 及以上版本和脚本声明的依赖，可能需要联网。其他客户端选 `stdio`，沿用相同的命令和参数。
+
+```toml
+[mcp_servers.bitrtos]
+command = "uv"
+args = ["run", "--no-project", "--script", "D:/src/BitRTOS/tools/bitrtos_mcp.py"]
+startup_timeout_sec = 60
+```
+
+先在 BitRTOS 根目录运行 `uv run --no-project --script tools/bitrtos_mcp.py --help` 可检查环境。离线机器可以提前在专用 Python 环境中准备 `mcp>=1.30,<2` 和 `pydantic>=2.11,<3`。这时把 `command` 换成该环境的 Python 绝对路径，`args` 改成 `["-B", "D:/src/BitRTOS/tools/bitrtos_mcp.py"]`。重新加载客户端，默认应看到下面前四个工具。服务通过标准输入输出与客户端通信，直接运行时会等待协议消息。
+
+| 工具 | 适用场景和输入 |
+|---|---|
+| `bitrtos_search` | 用 `query` 检索符号名、头文件、分类和契约正文。中文检索传 `lang="zh"`，默认英文。`checked_only=true` 只保留有机器可读规则的符号。 |
+| `bitrtos_lookup` | 传完整 `name` 和 `lang`。核对声明、实现、调用约束和示例行号。配置条件为 `null` 表示缺少配置证据。 |
+| `bitrtos_check` | 用 `source` 传含函数定义的 C 片段，或用 `files` 传同一目标的 `.c` 和带行标记的 `.i`。用 `irq` 登记回调，用 `transfer_queues` 声明传递内存池块所有权的队列。`require_capacity=true` 要求复核无法解析的容量。 |
+| `bitrtos_diagnose` | 用 `capture` 传一份完整的 [BD1 窗口](#diagnostic-window)，或用 `file` 指定 `.log`、`.txt` 或 `.bd1`。可传正整数 `budget_us`。 |
+| `bitrtos_resources` | 仅在指定项目根目录后出现。传 `elf` 和 `budget` 指向 ELF32 与目标 [JSON 预算](#resource-checks)，可附 `baseline` 和 `stack_usage` 文件列表进行对照与 GCC 单帧检查。 |
+
+**项目文件访问默认关闭。** 默认服务只读同版本参考资料并处理调用方提供的文本。要读应用文件，在 `args` 数组的脚本路径后追加 `"--project-root", "D:/src/SensorApp"` 并重新启动。只选可信的最小目录，分析期间保持文件不变。文件参数用相对路径和正斜杠，例如 `{"files":["App/irq.i","App/worker.i"],"snapshots":["build/irq.defs","build/worker.defs"]}`。禁止绝对路径、上级目录、隐藏路径和链接。每个列表最多 16 项，每个源码文件上限 4 MiB，提取后合计最多 1 MiB，单份日志最多 1 MiB。
+
+查询和源码检查均可用 `defines` 传配置，或用 `snapshots` 指定同一构建的 GCC `-dM -E` 输出文件，两者互斥。服务在检索、查询及源码检查前核对参考指纹。若配置头或手册与索引版本不一致，保留应用修改，使用同版本的干净仓库启动服务，再传目标工程的宏快照。
+
+#### 审查 ADC 中断到任务的通知路径
+
+先用默认模式调用 `bitrtos_lookup`，传入 `{"name":"rtos_sem_give","lang":"zh"}`。查看[信号量释放契约](api.md#api-rtos_sem_give)中的调用上下文与溢出处理。如果计数已达上限且没有等待者，应用必须决定如何处理 `RTOS_ERR_OVERFLOW`。
+
+启用 `--project-root` 后，用 `bitrtos_check` 检查实际回调。下面假定 `App/adc.c` 中的 `adc_ready` 在 Cortex-M 中断上下文执行。请换成工程的文件、入口、逻辑优先级和生效配置。若回调调用其他文件中的包装函数，把这些文件也列入 `files`。
+
+```json
+{
+  "files": ["App/adc.c"],
+  "irq": ["adc_ready:5"],
+  "defines": [
+    "RTOS_CONFIG_NVIC_PRIO_BITS=4",
+    "RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY=0x50"
+  ]
+}
+```
+
+`irq` 用逻辑优先级，系统调用阈值用寄存器编码。这里 NVIC 实现 4 位，逻辑优先级 5 编码为 `0x50`，恰好位于允许调用内核的边界。遇到 `RTOS002` 时沿 `findings[].chain` 查看实际调用，核对中断分组、板级配置和接口约束。仅为消除告警而更改输入值会掩盖实际问题。
+
+#### 判读结果与数据边界
+
+- `FAIL` 和 `REVIEW` 是有效的分析结果。`isError=true` 表示工具未完成检查。收到 `next_offset` 时保持其余输入不变，用该值作为 `offset` 继续读取。每个分页列表每页最多 12 项，状态针对全部输入。
+- 服务不调用编译器、不烧录、不执行固件。需要源码、目标架构和无堆符号联合核对时，使用下方 CLI 的 `check --elf ... --budget ... --defines ...`。静态分析无法证明实时性或并发安全。
+- 本地服务不监听网络端口。客户端仍可能把输入和结果交给模型，日志、编译路径及源码应先脱敏。项目目录限制只约束这个服务，其他工具的访问权限由宿主管理。
 
 <a id="contract-checks"></a>
 ### 查询契约与检查应用代码

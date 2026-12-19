@@ -1,0 +1,4 @@
+interface:
+  display_name: "BitRTOS"
+  short_description: "Integrate BitRTOS and verify application contracts"
+  default_prompt: "Use $bitrtos to review my interrupt-to-task path and verify its API contracts."

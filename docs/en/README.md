@@ -19,6 +19,7 @@ BitRTOS runs one scheduler on one MCU core. The application owns the board, the 
 | Working within fixed RAM | [Heapless build](#heapless) and [pool ownership](#ipc-memory) | Static lifetimes, peak outstanding blocks and shutdown order |
 | Investigating a running but stalled system | [Diagnostic window](#diagnostic-window) | Last successful stage, sequence number, interrupt mask and time source |
 | Preparing a change for review | [Contract checks](#contract-checks) and [resource checks](#resource-checks) | Active compiler definitions, storage ranges, return values and final ELF |
+| Working with a coding assistant | [Skill and MCP setup](#ai-tools) and the [API index](../api_index.json) | Matching BitRTOS revision, file access and the scope of each check |
 
 ### Rules that prevent common integration faults
 
@@ -675,6 +676,63 @@ For a human or a coding assistant, begin with the target CPU, port, ABI, clock, 
 - Return explicit status from fallible operations. Handle partial success and preserve the first error that matters for recovery. Keep allocation, I/O and state changes outside assertion expressions.
 - Balance every lock, critical section and ownership transfer across early returns. Protect a whole shared transaction. `volatile` alone cannot make a multi-field update atomic.
 - Keep examples independent of private kernel fields and board-only globals. Rebuild all users after changing configuration-dependent structure layouts.
+
+<a id="ai-tools"></a>
+### Use BitRTOS with a coding assistant
+
+**Start with the skill.** Open the repository or a subdirectory in Codex. In a new session try `$bitrtos Review queue capacity, waits and failure handling in examples/handbook.c. Identify what still needs verification.` The [project skill](../../.agents/skills/bitrtos/SKILL.md) guides the assistant through contracts, ownership, interrupt call chains and [CLI checks](#contract-checks). The CLI needs only the Python 3.9+ standard library. MCP is optional.
+
+If you work in a separate application repository, copy the entire `.agents/skills/bitrtos/` directory to the same location in your application and tell the assistant where to find the matching BitRTOS checkout. Copying the kernel alone leaves out the tools, index and API references. If the skill is missing, check that the hidden directory was copied, reopen the project and inspect the skill list.
+
+#### Connect an editor to the tools
+
+An MCP client can launch the [local server](../../tools/bitrtos_mcp.py) independently. For Codex, install `uv`, substitute the absolute script path and merge the following section into a trusted project's `.codex/config.toml`. The first launch may require network access to provision Python 3.10+ and the dependencies declared in the script. Other clients can use `stdio` with the same command and arguments.
+
+```toml
+[mcp_servers.bitrtos]
+command = "uv"
+args = ["run", "--no-project", "--script", "D:/src/BitRTOS/tools/bitrtos_mcp.py"]
+startup_timeout_sec = 60
+```
+
+Run `uv run --no-project --script tools/bitrtos_mcp.py --help` from the BitRTOS root to check the environment. For offline use, provision a dedicated Python environment with `mcp>=1.30,<2` and `pydantic>=2.11,<3` in advance. Set `command` to the absolute Python executable path and `args` to `["-B", "D:/src/BitRTOS/tools/bitrtos_mcp.py"]`. Reload the client. The first four tools below should appear. Starting the server directly leaves it waiting for protocol messages on standard input.
+
+| Tool | When to use it |
+|---|---|
+| `bitrtos_search` | Search a name, header, classification or contract text with `query`. The default is English. Use `lang="zh"` for Chinese or `checked_only=true` for symbols with machine-readable rules. |
+| `bitrtos_lookup` | Supply the exact `name` and optional `lang` to locate declarations, implementations, constraints and examples. A `null` requirement means configuration evidence is missing. |
+| `bitrtos_check` | Supply C function definitions in `source` or a list of `.c` or line-marked `.i` files in `files` for one target. Register callbacks with `irq`. Declare queues that transfer pool ownership with `transfer_queues`. Use `require_capacity=true` to flag unresolved capacities for review. |
+| `bitrtos_diagnose` | Pass one complete [BD1 window](#diagnostic-window) in `capture` or specify a `.log`, `.txt` or `.bd1` path in `file`. Optionally provide a positive `budget_us`. |
+| `bitrtos_resources` | Available only with a project root. Supply `elf` for the linked ELF32 and `budget` for the [target JSON budget](#resource-checks). Add a `baseline` ELF and individual GCC `.su` files in `stack_usage` for growth and frame checks. |
+
+**Project file access is off by default.** The default server reads its own references and processes text supplied by the caller. To opt in, append `"--project-root", "D:/src/SensorApp"` after the script path in `args` and restart. Choose the smallest trusted directory and keep it stable during analysis. Use relative paths with forward slashes, for example `{"files":["App/irq.i","App/worker.i"],"snapshots":["build/irq.defs","build/worker.defs"]}`. Absolute paths, parent directories, hidden paths and links are rejected. Lists accept up to 16 items each. Each source file is limited to 4 MiB, all extracted units together to 1 MiB and a single capture to 1 MiB.
+
+For lookup and source checks, use either `defines` or GCC `-dM -E` files from the same build in `snapshots`. Search, lookup and source checks verify the reference fingerprint. If the configuration header or manual differs from the index, keep your application changes, launch the server from a clean checkout of the same release and supply snapshots from the target build.
+
+#### Review the path from an ADC interrupt to a task
+
+Start in the default mode. Call `bitrtos_lookup` with `{"name":"rtos_sem_give","lang":"en"}`. Read the [semaphore contract](api.md#api-rtos_sem_give) for the allowed contexts and overflow behavior. If the count has reached its limit and no task is waiting, decide how the application will handle `RTOS_ERR_OVERFLOW`.
+
+After enabling `--project-root`, call `bitrtos_check` on the actual callback. This example assumes `adc_ready` in `App/adc.c` runs in a Cortex-M interrupt. Supply your own file, entry point, logical priority and active configuration. If the callback calls wrappers in other files, include those files in `files` too.
+
+```json
+{
+  "files": ["App/adc.c"],
+  "irq": ["adc_ready:5"],
+  "defines": [
+    "RTOS_CONFIG_NVIC_PRIO_BITS=4",
+    "RTOS_CONFIG_MAX_SYSCALL_INTERRUPT_PRIORITY=0x50"
+  ]
+}
+```
+
+Use a logical priority in `irq` and the register encoding for the system-call threshold. With four implemented NVIC priority bits, logical priority 5 encodes as `0x50`, exactly at the permitted boundary. For `RTOS002`, follow `findings[].chain` and check the actual interrupt grouping, board settings and call constraints. Changing the input just to clear a warning can hide an integration error.
+
+#### Interpret results and protect project data
+
+- `FAIL` and `REVIEW` are valid analysis results. `isError=true` means the check did not complete. When `next_offset` appears, pass its value as `offset` with the other inputs unchanged. Each paged list holds up to 12 rows per page. Verdicts cover the full input. Some diagnostic messages are in Chinese. Use the rule ID, call chain and English lookup to interpret them.
+- The server has no compile, flash or execution tool. For a combined source, architecture and heap symbol check, use the CLI below with `check --elf ... --budget ... --defines ...`. Static checks cannot establish timing or concurrency safety.
+- The server opens no network listener. The client may send inputs and results to a model. Redact sensitive code, logs and build paths. The directory restriction applies to this server only. The host controls all other tools.
 
 <a id="contract-checks"></a>
 ### Look up contracts and check application code

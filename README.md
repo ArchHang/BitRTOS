@@ -16,6 +16,9 @@
 | [examples/](examples/README.md) | 任务、采样流水线、IPC、内存、定时器、监视和 USB 用法 |
 | [docs/](docs/README.md) | 开发与排障指南、API 参考、内部架构和离线手册 |
 | [tools/bitrtos.py](tools/bitrtos.py) | 查询契约、检查应用、分析诊断窗口和核对固件资源，使用 Python 3.9 及以上版本的标准库 |
+| [BitRTOS Skill](.agents/skills/bitrtos/SKILL.md) · [可选 MCP 服务](tools/bitrtos_mcp.py) | 让代码助手按项目契约审查应用，见[接入与权限说明](docs/README.md#ai-tools) |
+
+在 Codex 中打开本仓库，用 `$bitrtos 审查 examples/handbook.c 中的队列容量、等待条件和失败处理` 即可开始。Skill 可以直接使用命令行工具。支持 MCP 的编辑器也可以单独接入本地只读服务，服务使用独立的 Python 3.10 及以上版本环境。
 
 从仓库根目录运行 `python -B tools/bitrtos.py lookup rtos_queue_send` 可直接查看发送契约和示例行号。
 
@@ -88,4 +91,4 @@ ESP32-C2/C3/C6/H2 选择 [ESP_RV32](BitRTOS/Port/GCC/ESP_RV32/port.c)，ESP32/S2
 | 管理有限 RAM | [静态任务、固定块池、带检查点的线性堆](docs/README.md#ipc-memory) |
 | 定位任务无进展或异常 | [进度看门狗、性能快照与故障排查](docs/README.md#engineering) |
 | 接入 USB 设备 | [CherryUSB、CDC ACM、HID 与 MSC](docs/README.md#usb)，需配置目标控制器及其 BSP |
-| 使用代码助手 | [AI 开发入口](AGENTS.md)和[机器可读 API 索引](docs/api_index.json) |
+| 使用代码助手 | [Skill 与 MCP](docs/README.md#ai-tools)、[AI 开发入口](AGENTS.md)和[机器可读 API 索引](docs/api_index.json) |

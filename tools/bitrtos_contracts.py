@@ -240,6 +240,14 @@ def fingerprint(entries: list[dict]) -> str:
     return digest.hexdigest()
 
 
+def verify_fingerprint(index: dict) -> None:
+    """Reject a mix of reference files from different BitRTOS revisions."""
+    if fingerprint(index["entries"]) != index["reference_sha256"]:
+        raise ValueError(
+            "reference drift in API index, headers, manual or examples"
+        )
+
+
 def sections(entries: dict[str, dict], lang: str = "zh") -> dict[str, str]:
     """Read one reference and check its symbol set against the same index."""
     path = {"zh": API, "en": API_EN}[lang]
